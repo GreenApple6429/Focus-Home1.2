@@ -47,21 +47,45 @@ class MainActivity : Activity() {
         })
 
         // 2. Je normale launcher
-        col.addView(label("2. Je normale launcher (waar hij naartoe schakelt)", 16f, true))
+        col.addView(label("2. Je normale launcher (buiten school- en slaaptijd)", 16f, true))
         val launchers = Prefs.homeLaunchers(this)
         val names = launchers.map { it.loadLabel(packageManager).toString() }
         val spin = Spinner(this)
-        spin.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, names)
+        spin.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("-- kies je launcher --") + names
+        )
         val saved = Prefs.getRealLauncher(this)
         val idx = launchers.indexOfFirst { it.activityInfo.packageName == saved }
-        if (idx >= 0) spin.setSelection(idx)
+        spin.setSelection(idx + 1)
         spin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
             override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                Prefs.setRealLauncher(this@MainActivity, launchers[pos].activityInfo.packageName)
+                if (pos > 0) Prefs.setRealLauncher(this@MainActivity, launchers[pos - 1].activityInfo.packageName)
             }
             override fun onNothingSelected(p: AdapterView<*>?) {}
         }
         col.addView(spin)
+
+        // 2b. Minimalistische launcher
+        col.addView(label("2b. Minimalistisch scherm (tijdens school- en slaaptijd)", 16f, true))
+        val minSpin = Spinner(this)
+        minSpin.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("Ingebouwd scherm van Focus Home") + names
+        )
+        val savedMin = Prefs.getMinLauncher(this)
+        val minIdx = launchers.indexOfFirst { it.activityInfo.packageName == savedMin }
+        minSpin.setSelection(minIdx + 1)
+        minSpin.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                Prefs.setMinLauncher(
+                    this@MainActivity,
+                    if (pos == 0) null else launchers[pos - 1].activityInfo.packageName
+                )
+            }
+            override fun onNothingSelected(p: AdapterView<*>?) {}
+        }
+        col.addView(minSpin)
 
         // 3. Modus
         col.addView(label("3. Modus", 16f, true))
@@ -85,6 +109,12 @@ class MainActivity : Activity() {
         col.addView(timeButton("Schooltijd einde (ma-vr)", "schoolEnd"))
         col.addView(timeButton("Slaaptijd begin", "sleepStart"))
         col.addView(timeButton("Slaaptijd einde", "sleepEnd"))
+
+        col.addView(CheckBox(this).apply {
+            text = "Zoeken in alle apps toestaan (veeg omhoog in minimalistisch scherm)"
+            isChecked = Prefs.getAllowAll(this@MainActivity)
+            setOnCheckedChangeListener { _, c -> Prefs.setAllowAll(this@MainActivity, c) }
+        })
 
         // 5. Toegestane apps
         col.addView(label("5. Apps die je in minimalistische modus ziet", 16f, true))

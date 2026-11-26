@@ -29,6 +29,25 @@ object Prefs {
     fun getRealLauncher(c: Context): String? = sp(c).getString("realLauncher", null)
     fun setRealLauncher(c: Context, pkg: String) = sp(c).edit().putString("realLauncher", pkg).apply()
 
+    fun getMinLauncher(c: Context): String? = sp(c).getString("minLauncher", null)
+    fun setMinLauncher(c: Context, pkg: String?) = sp(c).edit().putString("minLauncher", pkg).apply()
+
+    fun getAllowAll(c: Context): Boolean = sp(c).getBoolean("allowAll", false)
+    fun setAllowAll(c: Context, v: Boolean) = sp(c).edit().putBoolean("allowAll", v).apply()
+
+    fun statusLabel(c: Context): String {
+        if (getMode(c) == MODE_ALWAYS_MINIMAL) return "Focusmodus aan"
+        val cal = Calendar.getInstance()
+        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
+        if (weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd")))
+            return "Schooltijd · tot " + fmt(getTime(c, "schoolEnd"))
+        if (inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd")))
+            return "Slaaptijd · tot " + fmt(getTime(c, "sleepEnd"))
+        return ""
+    }
+
     fun getAllowed(c: Context): Set<String> =
         HashSet(sp(c).getStringSet("allowed", emptySet()) ?: emptySet())
 
