@@ -3,6 +3,8 @@ package com.example.focushome
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Bundle
@@ -10,31 +12,50 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.view.GestureDetector
 import android.view.MotionEvent
+import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextClock
 import android.widget.TextView
+import java.io.File
 
 class HomeActivity : Activity() {
 
     private var inDrawer = false
     private lateinit var detector: GestureDetector
-    private val light: Typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private var wpBitmap: Bitmap? = null
+    private var wpStamp = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-                if (!inDrawer && Prefs.getAllowAll(this@HomeActivity) &&
-                    vy < -1500 && Math.abs(vy) > Math.abs(vx)
-                ) {
-                    showDrawer()
-                    return true
+                if (Math.abs(vx) < 1200f || Math.abs(vx) < Math.abs(vy) * 1.5f) return false
+                if (inDrawer) {
+                    if (vx > 0) {
+                        showMinimal()
+                        return true
+                    }
+                    return false
+                }
+                if (vx < 0) {
+                    if (Prefs.getAllowAll(this@HomeActivity)) {
+                        showDrawer()
+                        return true
+                    }
+                } else {
+                    val pkg = Prefs.getSwipeRightApp(this@HomeActivity)
+                    if (pkg != null) {
+                        launchApp(pkg)
+                        return true
+                    }
                 }
                 return false
             }
@@ -92,6 +113,9 @@ class HomeActivity : Activity() {
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
+    private fun tf(): Typeface =
+        Typeface.create(Prefs.fontFamilies[Prefs.getFont(this)], Typeface.NORMAL)
+
     private fun hideKeyboard() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
@@ -101,93 +125,137 @@ class HomeActivity : Activity() {
         packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
     }
 
-    private fun appRow(text: CharSequence, size: Float, onClick: () -> Unit) = TextView(this).apply {
-        this.text = text
-        typeface = light
-        textSize = size
-        setTextColor(Color.WHITE)
-        setPadding(0, dp(10), 0, dp(10))
-        setOnClickListener { onClick() }
+    private fun wallpaper(): Bitmap? {
+        val f = File(filesDir, "wallpaper.jpg")
+        if (!f.exists()) {
+            wpBitmap = null
+            wpStamp = 0L
+            return null
+        }
+        if (f.lastModified() != wpStamp) {
+            wpBitmap = BitmapFactory.decodeFile(f.path)
+            wpStamp = f.lastModified()
+        }
+        return wpBitmap
     }
 
-    private fun rootView() = LinearLayout(this).apply {
-        orientation = LinearLayout.VERTICAL
-        setBackgroundColor(Color.BLACK)
-        setPadding(dp(32), dp(72), dp(32), dp(24))
+    private fun appRow(text: CharSequence, size: Float, tf: Typeface, onClick: () -> Unit) =
+        TextView(this).apply {
+            this.text = text
+            typeface = tf
+            textSize = size
+            setTextColor(Color.WHITE)
+            setPadding(0, dp(10), 0, dp(10))
+            setOnClickListener { onClick() }
+        }
+
+    private fun clockText(format: String, size: Float, tf: Typeface) = TextClock(this).apply {
+        format24Hour = format
+        format12Hour = format
+        typeface = tf
+        textSize = size
+        setTextColor(Color.WHITE)
+        includeFontPadding = false
+    }
+
+    private fun clockViews(tf: Typeface): List<View> = when (Prefs.getClock(this)) {
+        0 -> listOf(clockText("HH:mm", 56f, tf))
+        1 -> listOf(clockText("HH:mm", 28f, tf))
+        2 -> listOf(clockText("HH", 72f, tf), clockText("mm", 72f, tf))
+        3 -> listOf(clockText("h:mm a", 44f, tf))
+        else -> emptyList()
+    }
+
+    private fun frame(content: View): FrameLayout {
+        val f = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val bmp = wallpaper()
+        if (bmp != null) {
+            f.addView(ImageView(this).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(-1, -1))
+            val a = Prefs.getDim(this) * 255 / 100
+            f.addView(View(this).apply {
+                setBackgroundColor(Color.argb(a, 0, 0, 0))
+            }, FrameLayout.LayoutParams(-1, -1))
+        }
+        f.addView(content, FrameLayout.LayoutParams(-1, -1))
+        return f
     }
 
     private fun showMinimal() {
         hideKeyboard()
         inDrawer = false
-        val root = rootView()
+        val tf = tf()
 
-        root.addView(TextClock(this).apply {
-            format24Hour = "HH:mm"
-            format12Hour = "HH:mm"
-            typeface = light
-            textSize = 52f
-            setTextColor(Color.WHITE)
-            setOnLongClickListener { openSettings(); true }
-        })
-        root.addView(TextClock(this).apply {
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), dp(72), dp(32), dp(24))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setOnLongClickListener {
+                openSettings()
+                true
+            }
+        }
+        for (v in clockViews(tf)) header.addView(v)
+        header.addView(TextClock(this).apply {
             format24Hour = "EEEE d MMMM"
             format12Hour = "EEEE d MMMM"
-            typeface = light
+            typeface = tf
             textSize = 15f
-            setTextColor(Color.GRAY)
+            setTextColor(Color.LTGRAY)
+            setPadding(0, dp(4), 0, 0)
         })
         val status = Prefs.statusLabel(this)
         if (status.isNotEmpty()) {
-            root.addView(TextView(this).apply {
+            header.addView(TextView(this).apply {
                 text = status
-                typeface = light
+                typeface = tf
                 textSize = 13f
-                setTextColor(Color.DKGRAY)
+                setTextColor(Color.GRAY)
                 setPadding(0, dp(6), 0, 0)
             })
         }
+        content.addView(header)
 
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(0, dp(56), 0, 0)
+            setPadding(0, dp(48), 0, 0)
         }
         val pm = packageManager
         val allowed = Prefs.getAllowed(this)
         val apps = Prefs.launchableApps(this).filter { it.activityInfo.packageName in allowed }
         if (apps.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = "Houd de klok ingedrukt om apps te kiezen"
-                typeface = light
+                text = "Houd de klok of datum ingedrukt om apps te kiezen"
+                typeface = tf
                 textSize = 16f
                 setTextColor(Color.GRAY)
             })
         }
         for (ri in apps) {
             val pkg = ri.activityInfo.packageName
-            list.addView(appRow(ri.loadLabel(pm), 28f) { launchApp(pkg) })
+            list.addView(appRow(ri.loadLabel(pm), 28f, tf) { launchApp(pkg) })
         }
-        root.addView(ScrollView(this).apply {
+        content.addView(ScrollView(this).apply {
             addView(list)
             isVerticalScrollBarEnabled = false
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        if (Prefs.getAllowAll(this)) {
-            root.addView(TextView(this).apply {
-                text = "zoeken  ↑"
-                typeface = light
-                textSize = 14f
-                setTextColor(Color.GRAY)
-                setPadding(0, dp(12), 0, 0)
-                setOnClickListener { showDrawer() }
-            })
-        }
-        setContentView(root)
+        setContentView(frame(content))
     }
 
     private fun showDrawer() {
         inDrawer = true
-        val root = rootView()
-        root.setPadding(dp(32), dp(56), dp(32), dp(24))
+        val tf = tf()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+            setPadding(dp(32), dp(56), dp(32), dp(24))
+        }
 
         val pm = packageManager
         val all = Prefs.launchableApps(this).map {
@@ -198,7 +266,10 @@ class HomeActivity : Activity() {
         fun populate(q: String) {
             list.removeAllViews()
             for ((label, pkg) in all.filter { it.first.contains(q, ignoreCase = true) }) {
-                list.addView(appRow(label, 24f) { showMinimal(); launchApp(pkg) })
+                list.addView(appRow(label, 24f, tf) {
+                    showMinimal()
+                    launchApp(pkg)
+                })
             }
         }
 
@@ -206,38 +277,43 @@ class HomeActivity : Activity() {
             hint = "zoek een app"
             setHintTextColor(Color.DKGRAY)
             setTextColor(Color.WHITE)
-            typeface = light
+            typeface = tf
             textSize = 22f
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
             background = null
             setPadding(0, 0, 0, dp(16))
             addTextChangedListener(object : TextWatcher {
-                override fun afterTextChanged(s: Editable?) { populate(s?.toString() ?: "") }
+                override fun afterTextChanged(s: Editable?) {
+                    populate(s?.toString() ?: "")
+                }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
             setOnEditorActionListener { v, _, _ ->
                 val q = v.text.toString()
-                all.firstOrNull { it.first.contains(q, ignoreCase = true) }?.let { hit ->
+                val hit = all.firstOrNull { it.first.contains(q, ignoreCase = true) }
+                if (hit != null) {
                     showMinimal()
                     launchApp(hit.second)
                 }
                 true
             }
         }
-        root.addView(search)
-        root.addView(ScrollView(this).apply {
+        content.addView(search)
+        content.addView(ScrollView(this).apply {
             addView(list)
             isVerticalScrollBarEnabled = false
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         populate("")
-        setContentView(root)
+        setContentView(content)
 
-        search.requestFocus()
-        search.post {
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(search, 0)
+        if (Prefs.getAutoKeyboard(this)) {
+            search.requestFocus()
+            search.post {
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(search, 0)
+            }
         }
     }
 }
