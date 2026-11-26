@@ -14,6 +14,7 @@ import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
@@ -31,6 +32,8 @@ class HomeActivity : Activity() {
     private lateinit var detector: GestureDetector
     private var wpBitmap: Bitmap? = null
     private var wpStamp = 0L
+    private lateinit var container: FrameLayout
+    private var current: View? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,13 +56,15 @@ class HomeActivity : Activity() {
                 } else {
                     val pkg = Prefs.getSwipeRightApp(this@HomeActivity)
                     if (pkg != null) {
-                        launchApp(pkg)
+                        launchApp(pkg, true)
                         return true
                     }
                 }
                 return false
             }
         })
+        container = FrameLayout(this)
+        setContentView(container)
         route()
     }
 
@@ -121,8 +126,40 @@ class HomeActivity : Activity() {
         currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
     }
 
-    private fun launchApp(pkg: String) {
-        packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
+    private fun launchApp(pkg: String, slide: Boolean = false) {
+        val i = packageManager.getLaunchIntentForPackage(pkg) ?: return
+        startActivity(i)
+        if (slide) {
+            overridePendingTransition(android.R.anim.slide_in_left, android.R.anim.slide_out_right)
+        } else {
+            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+        }
+    }
+
+    private fun swap(newView: View, dir: Int) {
+        container.setBackgroundColor(Color.BLACK)
+        val old = current
+        current = newView
+        if (old == null || dir == 0) {
+            container.removeAllViews()
+            container.addView(newView, FrameLayout.LayoutParams(-1, -1))
+            return
+        }
+        container.addView(newView, FrameLayout.LayoutParams(-1, -1))
+        val w = resources.displayMetrics.widthPixels.toFloat()
+        newView.translationX = dir * w
+        newView.animate()
+            .translationX(0f)
+            .setDuration(280)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .start()
+        old.animate()
+            .translationX(-dir * w * 0.25f)
+            .alpha(0f)
+            .setDuration(280)
+            .setInterpolator(DecelerateInterpolator(1.5f))
+            .withEndAction { container.removeView(old) }
+            .start()
     }
 
     private fun wallpaper(): Bitmap? {
@@ -147,6 +184,13 @@ class HomeActivity : Activity() {
             setTextColor(Color.WHITE)
             setPadding(0, dp(10), 0, dp(10))
             setOnClickListener { onClick() }
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> v.alpha = 0.5f
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> v.alpha = 1f
+                }
+                false
+            }
         }
 
     private fun clockText(format: String, size: Float, tf: Typeface) = TextClock(this).apply {
@@ -183,8 +227,9 @@ class HomeActivity : Activity() {
         return f
     }
 
-    private fun showMinimal() {
+    private fun showMinimal(animate: Boolean = true) {
         hideKeyboard()
+        val wasDrawer = inDrawer
         inDrawer = false
         val tf = tf()
 
@@ -245,7 +290,7 @@ class HomeActivity : Activity() {
             isVerticalScrollBarEnabled = false
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        setContentView(frame(content))
+        swap(frame(content), if (animate && wasDrawer) -1 else 0)
     }
 
     private fun showDrawer() {
@@ -267,7 +312,7 @@ class HomeActivity : Activity() {
             list.removeAllViews()
             for ((label, pkg) in all.filter { it.first.contains(q, ignoreCase = true) }) {
                 list.addView(appRow(label, 24f, tf) {
-                    showMinimal()
+                    showMinimal(false)
                     launchApp(pkg)
                 })
             }
@@ -294,7 +339,7 @@ class HomeActivity : Activity() {
                 val q = v.text.toString()
                 val hit = all.firstOrNull { it.first.contains(q, ignoreCase = true) }
                 if (hit != null) {
-                    showMinimal()
+                    showMinimal(false)
                     launchApp(hit.second)
                 }
                 true
@@ -306,7 +351,7 @@ class HomeActivity : Activity() {
             isVerticalScrollBarEnabled = false
         }, LinearLayout.LayoutParams(-1, 0, 1f))
         populate("")
-        setContentView(content)
+        swap(content, 1)
 
         if (Prefs.getAutoKeyboard(this)) {
             search.requestFocus()
