@@ -10,6 +10,19 @@ object Prefs {
     const val MODE_ALWAYS_MINIMAL = 1
     const val MODE_ALWAYS_OFF = 2
 
+    val fontNames = listOf(
+        "Dun (standaard)", "Normaal", "Medium", "Serif",
+        "Monospace", "Smal", "Casual", "Handschrift"
+    )
+    val fontFamilies = listOf(
+        "sans-serif-light", "sans-serif", "sans-serif-medium", "serif",
+        "monospace", "sans-serif-condensed", "casual", "cursive"
+    )
+    val clockNames = listOf(
+        "Groot digitaal", "Klein digitaal", "Gestapeld (uren boven minuten)",
+        "12-uurs met am/pm", "Geen klok"
+    )
+
     // Standaardtijden in minuten sinds middernacht
     val defaults = mapOf(
         "schoolStart" to 8 * 60 + 30,
@@ -32,21 +45,25 @@ object Prefs {
     fun getMinLauncher(c: Context): String? = sp(c).getString("minLauncher", null)
     fun setMinLauncher(c: Context, pkg: String?) = sp(c).edit().putString("minLauncher", pkg).apply()
 
-    fun getAllowAll(c: Context): Boolean = sp(c).getBoolean("allowAll", false)
-    fun setAllowAll(c: Context, v: Boolean) = sp(c).edit().putBoolean("allowAll", v).apply()
+    // Uiterlijk
+    fun getFont(c: Context): Int = sp(c).getInt("font", 0).coerceIn(0, fontFamilies.size - 1)
+    fun setFont(c: Context, i: Int) = sp(c).edit().putInt("font", i).apply()
 
-    fun statusLabel(c: Context): String {
-        if (getMode(c) == MODE_ALWAYS_MINIMAL) return "Focusmodus aan"
-        val cal = Calendar.getInstance()
-        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val dow = cal.get(Calendar.DAY_OF_WEEK)
-        val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
-        if (weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd")))
-            return "Schooltijd · tot " + fmt(getTime(c, "schoolEnd"))
-        if (inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd")))
-            return "Slaaptijd · tot " + fmt(getTime(c, "sleepEnd"))
-        return ""
-    }
+    fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, clockNames.size - 1)
+    fun setClock(c: Context, i: Int) = sp(c).edit().putInt("clock", i).apply()
+
+    fun getDim(c: Context): Int = sp(c).getInt("dim", 40)
+    fun setDim(c: Context, v: Int) = sp(c).edit().putInt("dim", v).apply()
+
+    // Gebaren
+    fun getAllowAll(c: Context): Boolean = sp(c).getBoolean("allowAllApps", true)
+    fun setAllowAll(c: Context, v: Boolean) = sp(c).edit().putBoolean("allowAllApps", v).apply()
+
+    fun getAutoKeyboard(c: Context): Boolean = sp(c).getBoolean("autoKeyboard", true)
+    fun setAutoKeyboard(c: Context, v: Boolean) = sp(c).edit().putBoolean("autoKeyboard", v).apply()
+
+    fun getSwipeRightApp(c: Context): String? = sp(c).getString("swipeRightApp", null)
+    fun setSwipeRightApp(c: Context, pkg: String?) = sp(c).edit().putString("swipeRightApp", pkg).apply()
 
     fun getAllowed(c: Context): Set<String> =
         HashSet(sp(c).getStringSet("allowed", emptySet()) ?: emptySet())
@@ -71,6 +88,19 @@ object Prefs {
         val school = weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd"))
         val sleep = inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd"))
         return school || sleep
+    }
+
+    fun statusLabel(c: Context): String {
+        if (getMode(c) == MODE_ALWAYS_MINIMAL) return "Focusmodus aan"
+        val cal = Calendar.getInstance()
+        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
+        if (weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd")))
+            return "Schooltijd · tot " + fmt(getTime(c, "schoolEnd"))
+        if (inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd")))
+            return "Slaaptijd · tot " + fmt(getTime(c, "sleepEnd"))
+        return ""
     }
 
     fun homeLaunchers(c: Context): List<ResolveInfo> {
