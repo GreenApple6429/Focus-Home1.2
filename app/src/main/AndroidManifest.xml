@@ -30,6 +30,7 @@
             android:name=".HomeActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity="com.example.focushome.home"
             android:excludeFromRecents="true"
             android:stateNotNeeded="true"
             android:theme="@style/HomeTheme">
