@@ -63,6 +63,26 @@ class MainActivity : Activity() {
             }
         }
 
+    private fun seek(title: String, unit: String, min: Int, max: Int, value: Int, onChange: (Int) -> Unit): View {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val lab = hint("$title: $value$unit")
+        box.addView(lab)
+        val bar = SeekBar(this)
+        bar.max = max - min
+        bar.progress = value - min
+        bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                val v = p + min
+                lab.text = "$title: $v$unit"
+                onChange(v)
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) {}
+            override fun onStopTrackingTouch(sb: SeekBar?) {}
+        })
+        box.addView(bar)
+        return box
+    }
+
     private fun wallpaperFile() = File(filesDir, "wallpaper.jpg")
 
     private fun buildUi(): View {
@@ -80,7 +100,7 @@ class MainActivity : Activity() {
         })
 
         // 2. Normale launcher
-        col.addView(label("2. Je normale launcher (buiten school- en slaaptijd)", 16f, true))
+        col.addView(label("2. Je normale launcher (buiten het minimalistische scherm)", 16f, true))
         val launchers = Prefs.homeLaunchers(this)
         val names = launchers.map { it.loadLabel(packageManager).toString() }
         val saved = Prefs.getRealLauncher(this)
@@ -90,22 +110,28 @@ class MainActivity : Activity() {
         })
 
         // 2b. Minimalistisch scherm
-        col.addView(label("2b. Minimalistisch scherm (tijdens school- en slaaptijd)", 16f, true))
+        col.addView(label("2b. Minimalistisch scherm", 16f, true))
         val savedMin = Prefs.getMinLauncher(this)
         val minIdx = launchers.indexOfFirst { it.activityInfo.packageName == savedMin }
         col.addView(spinner(listOf("Ingebouwd scherm van Focus Home") + names, minIdx + 1) { pos ->
             Prefs.setMinLauncher(this, if (pos == 0) null else launchers[pos - 1].activityInfo.packageName)
         })
 
-        // 3. Modus
-        col.addView(label("3. Modus", 16f, true))
-        col.addView(spinner(
-            listOf("Automatisch (volgens schema)", "Altijd minimalistisch", "Altijd uit (normale launcher)"),
-            Prefs.getMode(this)
-        ) { pos -> Prefs.setMode(this, pos) })
+        // 3. Trigger
+        col.addView(label("3. Trigger: wanneer verschijnt het minimalistische scherm?", 16f, true))
+        col.addView(spinner(Prefs.modeNames, Prefs.getMode(this)) { pos -> Prefs.setMode(this, pos) })
+        col.addView(hint(
+            "Schema: tijdens de tijden hieronder. Aan de lader: zolang hij oplaadt. " +
+                "Dubbel Home: één keer Home = normaal, twee keer snel = minimalistisch en weer terug. " +
+                "Automatisering: stuur een broadcast vanuit MacroDroid of Tasker."
+        ))
+        col.addView(hint(
+            "Broadcast-acties (pakket com.example.focushome): " +
+                "com.example.focushome.ACTIVATE, .DEACTIVATE of .TOGGLE"
+        ))
 
         // 4. Tijden
-        col.addView(label("4. Tijden", 16f, true))
+        col.addView(label("4. Tijden (voor de schema-trigger)", 16f, true))
         col.addView(timeButton("Schooltijd begin (ma-vr)", "schoolStart"))
         col.addView(timeButton("Schooltijd einde (ma-vr)", "schoolEnd"))
         col.addView(timeButton("Slaaptijd begin", "sleepStart"))
@@ -115,15 +141,18 @@ class MainActivity : Activity() {
         col.addView(label("5. Uiterlijk van het ingebouwde scherm", 16f, true))
         col.addView(hint("Klokstijl"))
         col.addView(spinner(Prefs.clockNames, Prefs.getClock(this)) { pos -> Prefs.setClock(this, pos) })
+
         col.addView(hint("Lettertype"))
+        val fonts = Prefs.allFonts(this)
         val preview = TextView(this).apply {
             text = "12:34\nVoorbeeld Abc 123"
             textSize = 26f
             setPadding(0, dp(8), 0, dp(8))
             Prefs.applyFont(this@MainActivity, this)
         }
-        col.addView(spinner(Prefs.fonts.map { it.name }, Prefs.getFont(this)) { pos ->
-            Prefs.setFont(this, pos)
+        val fontIdx = fonts.indexOfFirst { it.name == Prefs.getFontName(this) }.coerceAtLeast(0)
+        col.addView(spinner(fonts.map { it.name }, fontIdx) { pos ->
+            Prefs.setFontName(this, fonts[pos].name)
             Prefs.applyFont(this, preview)
         })
         col.addView(preview)
@@ -139,43 +168,43 @@ class MainActivity : Activity() {
                 isAllCaps = false
                 setOnClickListener {
                     Prefs.customFontFile(this@MainActivity).delete()
-                    if (Prefs.getFont(this@MainActivity) == Prefs.fonts.lastIndex) Prefs.setFont(this@MainActivity, 0)
+                    if (Prefs.getFontName(this@MainActivity) == Prefs.CUSTOM_FONT_NAME) {
+                        Prefs.setFontName(this@MainActivity, fonts[0].name)
+                    }
                     setContentView(buildUi())
                 }
             })
         }
 
+        col.addView(seek("Tekstgrootte apps op het startscherm", " sp", 12, 48, Prefs.getHomeText(this)) {
+            Prefs.setHomeText(this, it)
+        })
+        col.addView(seek("Tekstgrootte in de app-lijst", " sp", 12, 48, Prefs.getDrawerText(this)) {
+            Prefs.setDrawerText(this, it)
+        })
+
         col.addView(hint("Wallpaper"))
         col.addView(Button(this).apply {
             text = if (wallpaperFile().exists()) "Wallpaper wijzigen" else "Kies wallpaper"
+            isAllCaps = false
             setOnClickListener { pickWallpaper() }
         })
         if (wallpaperFile().exists()) {
             col.addView(Button(this).apply {
                 text = "Wallpaper verwijderen"
+                isAllCaps = false
                 setOnClickListener {
                     wallpaperFile().delete()
                     setContentView(buildUi())
                 }
             })
-            val dimLabel = hint("Donkerder maken: ${Prefs.getDim(this)}%")
-            col.addView(dimLabel)
-            col.addView(SeekBar(this).apply {
-                max = 90
-                progress = Prefs.getDim(this@MainActivity)
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
-                        Prefs.setDim(this@MainActivity, p)
-                        dimLabel.text = "Donkerder maken: $p%"
-                    }
-                    override fun onStartTrackingTouch(sb: SeekBar?) {}
-                    override fun onStopTrackingTouch(sb: SeekBar?) {}
-                })
+            col.addView(seek("Donkerder maken", "%", 0, 90, Prefs.getDim(this)) {
+                Prefs.setDim(this, it)
             })
         }
 
-        // 6. Gebaren
-        col.addView(label("6. Gebaren", 16f, true))
+        // 6. Gebaren en zoeken
+        col.addView(label("6. Gebaren en zoeken", 16f, true))
         col.addView(CheckBox(this).apply {
             text = "Veeg naar links opent de lijst met alle apps"
             isChecked = Prefs.getAllowAll(this@MainActivity)
@@ -186,6 +215,11 @@ class MainActivity : Activity() {
             isChecked = Prefs.getAutoKeyboard(this@MainActivity)
             setOnCheckedChangeListener { _, c -> Prefs.setAutoKeyboard(this@MainActivity, c) }
         })
+        col.addView(CheckBox(this).apply {
+            text = "Automatisch de enige overgebleven app openen bij zoeken"
+            isChecked = Prefs.getAutoOpen(this@MainActivity)
+            setOnCheckedChangeListener { _, c -> Prefs.setAutoOpen(this@MainActivity, c) }
+        })
         col.addView(hint("Veeg naar rechts opent:"))
         val apps = Prefs.launchableApps(this)
         val appNames = apps.map { it.loadLabel(packageManager).toString() }
@@ -194,9 +228,25 @@ class MainActivity : Activity() {
         col.addView(spinner(listOf("Niets") + appNames, swipeIdx + 1) { pos ->
             Prefs.setSwipeRightApp(this, if (pos == 0) null else apps[pos - 1].activityInfo.packageName)
         })
+        col.addView(hint("Een app lang indrukken op het minimalistische scherm opent het app-info-menu."))
 
-        // 7. Toegestane apps
-        col.addView(label("7. Apps op het minimalistische startscherm", 16f, true))
+        // 7. Snelkoppelingen onderaan
+        col.addView(label("7. Snelkoppelingen onderaan het startscherm", 16f, true))
+        val iconNames = listOf("Telefoon-icoon", "Camera-icoon", "App-icoon (grijs)")
+        for (side in 0..1) {
+            col.addView(hint(if (side == 0) "Linksonder" else "Rechtsonder"))
+            val sc = Prefs.getShortcutApp(this, side)
+            val scIdx = apps.indexOfFirst { it.activityInfo.packageName == sc }
+            col.addView(spinner(listOf("Geen") + appNames, scIdx + 1) { pos ->
+                Prefs.setShortcutApp(this, side, if (pos == 0) null else apps[pos - 1].activityInfo.packageName)
+            })
+            col.addView(spinner(iconNames, Prefs.getShortcutIcon(this, side)) { pos ->
+                Prefs.setShortcutIcon(this, side, pos)
+            })
+        }
+
+        // 8. Toegestane apps
+        col.addView(label("8. Apps op het minimalistische startscherm", 16f, true))
         val allowed = Prefs.getAllowed(this).toMutableSet()
         for (ri in apps) {
             val pkg = ri.activityInfo.packageName
@@ -260,7 +310,7 @@ class MainActivity : Activity() {
         if (requestCode == 2 && resultCode == RESULT_OK) {
             val uri = data?.data
             val ok = uri != null && saveFont(uri)
-            if (ok) Prefs.setFont(this, Prefs.fonts.lastIndex)
+            if (ok) Prefs.setFontName(this, Prefs.CUSTOM_FONT_NAME)
             Toast.makeText(
                 this,
                 if (ok) "Lettertype ingesteld" else "Dit bestand is geen geldig lettertype",
