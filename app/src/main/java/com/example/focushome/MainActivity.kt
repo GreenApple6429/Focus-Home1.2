@@ -116,7 +116,34 @@ class MainActivity : Activity() {
         col.addView(hint("Klokstijl"))
         col.addView(spinner(Prefs.clockNames, Prefs.getClock(this)) { pos -> Prefs.setClock(this, pos) })
         col.addView(hint("Lettertype"))
-        col.addView(spinner(Prefs.fontNames, Prefs.getFont(this)) { pos -> Prefs.setFont(this, pos) })
+        val preview = TextView(this).apply {
+            text = "12:34\nVoorbeeld Abc 123"
+            textSize = 26f
+            setPadding(0, dp(8), 0, dp(8))
+            Prefs.applyFont(this@MainActivity, this)
+        }
+        col.addView(spinner(Prefs.fonts.map { it.name }, Prefs.getFont(this)) { pos ->
+            Prefs.setFont(this, pos)
+            Prefs.applyFont(this, preview)
+        })
+        col.addView(preview)
+        col.addView(hint("Eigen lettertype: kies een .ttf of .otf bestand van je telefoon"))
+        col.addView(Button(this).apply {
+            text = "Eigen lettertype kiezen"
+            isAllCaps = false
+            setOnClickListener { pickFont() }
+        })
+        if (Prefs.customFontFile(this).exists()) {
+            col.addView(Button(this).apply {
+                text = "Eigen lettertype verwijderen"
+                isAllCaps = false
+                setOnClickListener {
+                    Prefs.customFontFile(this@MainActivity).delete()
+                    if (Prefs.getFont(this@MainActivity) == Prefs.fonts.lastIndex) Prefs.setFont(this@MainActivity, 0)
+                    setContentView(buildUi())
+                }
+            })
+        }
 
         col.addView(hint("Wallpaper"))
         col.addView(Button(this).apply {
@@ -199,6 +226,27 @@ class MainActivity : Activity() {
             }
         }
 
+    private fun pickFont() {
+        val i = Intent(Intent.ACTION_GET_CONTENT)
+            .setType("*/*")
+            .addCategory(Intent.CATEGORY_OPENABLE)
+        startActivityForResult(Intent.createChooser(i, "Kies een lettertypebestand"), 2)
+    }
+
+    private fun saveFont(uri: Uri): Boolean {
+        val file = Prefs.customFontFile(this)
+        return try {
+            contentResolver.openInputStream(uri)?.use { input ->
+                file.outputStream().use { out -> input.copyTo(out) }
+            } ?: return false
+            android.graphics.Typeface.createFromFile(file)
+            true
+        } catch (e: Exception) {
+            file.delete()
+            false
+        }
+    }
+
     private fun pickWallpaper() {
         val i = Intent(Intent.ACTION_GET_CONTENT)
             .setType("image/*")
@@ -209,6 +257,16 @@ class MainActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == 2 && resultCode == RESULT_OK) {
+            val uri = data?.data
+            val ok = uri != null && saveFont(uri)
+            if (ok) Prefs.setFont(this, Prefs.fonts.lastIndex)
+            Toast.makeText(
+                this,
+                if (ok) "Lettertype ingesteld" else "Dit bestand is geen geldig lettertype",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
         if (requestCode == 1 && resultCode == RESULT_OK) {
             val uri = data?.data
             val ok = uri != null && saveWallpaper(uri)
