@@ -18,6 +18,49 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+
+      - name: Download fonts
+        run: |
+          mkdir -p app/src/main/assets/fonts
+          dl() {
+            if curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/$1" -o "app/src/main/assets/fonts/$2.ttf"; then
+              echo "ok: $2"
+            else
+              echo "overgeslagen: $2"
+              rm -f "app/src/main/assets/fonts/$2.ttf"
+            fi
+          }
+          dl "orbitron/Orbitron%5Bwght%5D.ttf" "Orbitron"
+          dl "audiowide/Audiowide-Regular.ttf" "Audiowide"
+          dl "oxanium/Oxanium%5Bwght%5D.ttf" "Oxanium"
+          dl "rajdhani/Rajdhani-Medium.ttf" "Rajdhani"
+          dl "michroma/Michroma-Regular.ttf" "Michroma"
+          dl "exo2/Exo2%5Bwght%5D.ttf" "Exo 2"
+          dl "spacegrotesk/SpaceGrotesk%5Bwght%5D.ttf" "Space Grotesk"
+          dl "vt323/VT323-Regular.ttf" "VT323"
+          dl "sharetechmono/ShareTechMono-Regular.ttf" "Share Tech Mono"
+          dl "silkscreen/Silkscreen-Regular.ttf" "Silkscreen"
+          dl "pressstart2p/PressStart2P-Regular.ttf" "Press Start 2P"
+          dl "jetbrainsmono/JetBrainsMono%5Bwght%5D.ttf" "JetBrains Mono"
+          dl "cinzel/Cinzel%5Bwght%5D.ttf" "Cinzel"
+          dl "medievalsharp/MedievalSharp-Book.ttf" "MedievalSharp"
+          dl "medievalsharp/MedievalSharp.ttf" "MedievalSharp Alt"
+          dl "almendra/Almendra-Regular.ttf" "Almendra"
+          dl "uncialantiqua/UncialAntiqua-Regular.ttf" "Uncial Antiqua"
+          dl "piratesone/PirataOne-Regular.ttf" "Pirata One"
+          dl "jost/Jost%5Bwght%5D.ttf" "Jost"
+          dl "outfit/Outfit%5Bwght%5D.ttf" "Outfit"
+          dl "manrope/Manrope%5Bwght%5D.ttf" "Manrope"
+          dl "dmsans/DMSans%5Bopsz%2Cwght%5D.ttf" "DM Sans"
+          dl "josefinsans/JosefinSans%5Bwght%5D.ttf" "Josefin Sans"
+          dl "lexend/Lexend%5Bwght%5D.ttf" "Lexend"
+          dl "bebasneue/BebasNeue-Regular.ttf" "Bebas Neue"
+          dl "poppins/Poppins-Light.ttf" "Poppins Light"
+          dl "raleway/Raleway%5Bwght%5D.ttf" "Raleway"
+          dl "quicksand/Quicksand%5Bwght%5D.ttf" "Quicksand"
+          dl "comfortaa/Comfortaa%5Bwght%5D.ttf" "Comfortaa"
+          ls -la app/src/main/assets/fonts
+
       - run: gradle assembleDebug
       - uses: softprops/action-gh-release@v2
         with:
