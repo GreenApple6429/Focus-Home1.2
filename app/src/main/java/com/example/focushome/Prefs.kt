@@ -3,6 +3,9 @@ package com.example.focushome
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ResolveInfo
+import android.graphics.Typeface
+import android.widget.TextView
+import java.io.File
 import java.util.Calendar
 
 object Prefs {
@@ -10,14 +13,69 @@ object Prefs {
     const val MODE_ALWAYS_MINIMAL = 1
     const val MODE_ALWAYS_OFF = 2
 
-    val fontNames = listOf(
-        "Dun (standaard)", "Normaal", "Medium", "Serif",
-        "Monospace", "Smal", "Casual", "Handschrift"
+    data class FontStyle(
+        val name: String,
+        val family: String,
+        val style: Int,
+        val caps: Boolean,
+        val spacing: Float
     )
-    val fontFamilies = listOf(
-        "sans-serif-light", "sans-serif", "sans-serif-medium", "serif",
-        "monospace", "sans-serif-condensed", "casual", "cursive"
+
+    val fonts = listOf(
+        FontStyle("Dun (standaard)", "sans-serif-light", Typeface.NORMAL, false, 0f),
+        FontStyle("Dun, wijd", "sans-serif-light", Typeface.NORMAL, false, 0.1f),
+        FontStyle("Normaal", "sans-serif", Typeface.NORMAL, false, 0f),
+        FontStyle("Medium", "sans-serif-medium", Typeface.NORMAL, false, 0f),
+        FontStyle("Vet", "sans-serif-black", Typeface.NORMAL, false, 0f),
+        FontStyle("Sci-fi (wijde hoofdletters)", "sans-serif-medium", Typeface.NORMAL, true, 0.18f),
+        FontStyle("Arcade (vet, hoofdletters)", "sans-serif-black", Typeface.NORMAL, true, 0.1f),
+        FontStyle("Modern (strak, hoofdletters)", "sans-serif-light", Typeface.NORMAL, true, 0.25f),
+        FontStyle("Smal", "sans-serif-condensed", Typeface.NORMAL, false, 0f),
+        FontStyle("Smal, hoofdletters", "sans-serif-condensed", Typeface.BOLD, true, 0.12f),
+        FontStyle("Kleine hoofdletters", "sans-serif-smallcaps", Typeface.NORMAL, false, 0.05f),
+        FontStyle("Serif", "serif", Typeface.NORMAL, false, 0f),
+        FontStyle("Serif cursief", "serif", Typeface.ITALIC, false, 0f),
+        FontStyle("Storybook (serif, vet cursief)", "serif", Typeface.BOLD_ITALIC, false, 0f),
+        FontStyle("Epic (serif, hoofdletters)", "serif", Typeface.BOLD, true, 0.15f),
+        FontStyle("Terminal (monospace)", "monospace", Typeface.NORMAL, false, 0f),
+        FontStyle("Terminal, hoofdletters", "monospace", Typeface.BOLD, true, 0.05f),
+        FontStyle("Retro (serif monospace)", "serif-monospace", Typeface.NORMAL, false, 0f),
+        FontStyle("Handschrift", "cursive", Typeface.NORMAL, false, 0f),
+        FontStyle("Casual", "casual", Typeface.NORMAL, false, 0f),
+        FontStyle("Eigen lettertype (importeren)", "", Typeface.NORMAL, false, 0f)
     )
+
+    private var customTf: Typeface? = null
+    private var customStamp = 0L
+
+    fun customFontFile(c: Context) = File(c.filesDir, "customfont.ttf")
+
+    private fun typefaceFor(c: Context, f: FontStyle): Typeface {
+        if (f.family.isEmpty()) {
+            val file = customFontFile(c)
+            if (file.exists()) {
+                if (customTf == null || file.lastModified() != customStamp) {
+                    customTf = try {
+                        Typeface.createFromFile(file)
+                    } catch (e: Exception) {
+                        null
+                    }
+                    customStamp = file.lastModified()
+                }
+                customTf?.let { return it }
+            }
+            return Typeface.create("sans-serif", Typeface.NORMAL)
+        }
+        return Typeface.create(f.family, f.style)
+    }
+
+    fun applyFont(c: Context, tv: TextView) {
+        val f = fonts[getFont(c)]
+        tv.typeface = typefaceFor(c, f)
+        tv.isAllCaps = f.caps
+        tv.letterSpacing = f.spacing
+    }
+
     val clockNames = listOf(
         "Groot digitaal", "Klein digitaal", "Gestapeld (uren boven minuten)",
         "12-uurs met am/pm", "Geen klok"
@@ -46,7 +104,7 @@ object Prefs {
     fun setMinLauncher(c: Context, pkg: String?) = sp(c).edit().putString("minLauncher", pkg).apply()
 
     // Uiterlijk
-    fun getFont(c: Context): Int = sp(c).getInt("font", 0).coerceIn(0, fontFamilies.size - 1)
+    fun getFont(c: Context): Int = sp(c).getInt("font", 0).coerceIn(0, fonts.size - 1)
     fun setFont(c: Context, i: Int) = sp(c).edit().putInt("font", i).apply()
 
     fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, clockNames.size - 1)
