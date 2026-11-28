@@ -5,8 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -34,15 +32,11 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.TextClock
 import android.widget.TextView
-import java.io.File
 
 class HomeActivity : Activity() {
 
     private var inDrawer = false
-    private var wpBitmap: Bitmap? = null
-    private var wpStamp = 0L
     private lateinit var container: SwipeContainer
     private var current: View? = null
 
@@ -50,6 +44,13 @@ class HomeActivity : Activity() {
     private var incoming: View? = null
     private var incomingSearch: EditText? = null
     private var animating = false
+    private var prebuilt: Pair<View, EditText>? = null
+    private var needsRefresh = false
+    private val prebuildRunnable = Runnable { prebuild() }
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(Prefs.localized(newBase))
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -63,6 +64,19 @@ class HomeActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         route()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (needsRefresh) {
+            needsRefresh = false
+            if (current != null && !inDrawer) showMinimal(false)
+        }
+    }
+
+    override fun onDestroy() {
+        container.removeCallbacks(prebuildRunnable)
+        super.onDestroy()
     }
 
     @Deprecated("Deprecated in Java")
@@ -115,6 +129,7 @@ class HomeActivity : Activity() {
     }
 
     private fun openSettings() {
+        needsRefresh = true
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
@@ -143,6 +158,10 @@ class HomeActivity : Activity() {
         return if (ch.isLetter()) ch.uppercaseChar().toString() else "#"
     }
 
+    private fun layer(v: View?, on: Boolean) {
+        v?.setLayerType(if (on) View.LAYER_TYPE_HARDWARE else View.LAYER_TYPE_NONE, null)
+    }
+
     private fun hideKeyboard() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         currentFocus?.let { imm.hideSoftInputFromWindow(it.windowToken, 0) }
@@ -167,20 +186,6 @@ class HomeActivity : Activity() {
         } catch (e: Exception) {
             // app-info niet beschikbaar
         }
-    }
-
-    private fun wallpaper(): Bitmap? {
-        val f = File(filesDir, "wallpaper.jpg")
-        if (!f.exists()) {
-            wpBitmap = null
-            wpStamp = 0L
-            return null
-        }
-        if (f.lastModified() != wpStamp) {
-            wpBitmap = BitmapFactory.decodeFile(f.path)
-            wpStamp = f.lastModified()
-        }
-        return wpBitmap
     }
 
     // Tikken en lang drukken met tolerantie: alleen een bewuste tik opent iets
@@ -249,8 +254,11 @@ class HomeActivity : Activity() {
         container.addView(newView, lp())
         val w = container.width.toFloat().coerceAtLeast(1f)
         val ip = DecelerateInterpolator(1.8f)
+        layer(newView, true)
+        layer(old, true)
         newView.translationX = dir * w
-        newView.animate().translationX(0f).setDuration(340).setInterpolator(ip).start()
+        newView.animate().translationX(0f).setDuration(340).setInterpolator(ip)
+            .withEndAction { layer(newView, false) }.start()
         old.animate().translationX(-dir * w).setDuration(340).setInterpolator(ip)
             .withEndAction { container.removeView(old) }.start()
     }
@@ -262,7 +270,27 @@ class HomeActivity : Activity() {
         animating = false
         dragMode = 0
         incoming = null
+        prebuilt = null
         swap(buildHome(), if (animate && wasDrawer) -1 else 0)
+        schedulePrebuild()
+    }
+
+    // De app-lijst wordt alvast gebouwd als het startscherm rustig staat,
+    // zodat het vegen zelf geen werk meer hoeft te doen.
+    private fun schedulePrebuild() {
+        container.removeCallbacks(prebuildRunnable)
+        container.postDelayed(prebuildRunnable, 400)
+    }
+
+    private fun prebuild() {
+        if (inDrawer || prebuilt != null || dragMode != 0 || animating || current == null) return
+        if (!Prefs.getAllowAll(this)) return
+        val b = buildDrawer()
+        val w = container.width.toFloat().coerceAtLeast(1f)
+        b.first.visibility = View.INVISIBLE
+        b.first.translationX = w
+        container.addView(b.first, lp())
+        prebuilt = b
     }
 
     // ---------- Slepen met de vinger (pager) ----------
@@ -280,11 +308,15 @@ class HomeActivity : Activity() {
         val w = container.width.toFloat().coerceAtLeast(1f)
         when {
             !inDrawer && dx < 0 -> {
-                val (v, s) = buildDrawer()
-                incoming = v
-                incomingSearch = s
-                container.addView(v, lp())
+                val pb = prebuilt ?: buildDrawer().also { container.addView(it.first, lp()) }
+                prebuilt = null
+                val v = pb.first
+                v.visibility = View.VISIBLE
                 v.translationX = w
+                incoming = v
+                incomingSearch = pb.second
+                layer(current, true)
+                layer(v, true)
                 dragMode = 1
             }
             !inDrawer && dx > 0 -> dragMode = 3
@@ -294,6 +326,8 @@ class HomeActivity : Activity() {
                 incoming = v
                 container.addView(v, 0, lp())
                 v.translationX = -w
+                layer(current, true)
+                layer(v, true)
                 dragMode = 2
             }
         }
@@ -321,7 +355,7 @@ class HomeActivity : Activity() {
 
     private fun animDur(remaining: Float, vx: Float): Long {
         val speed = Math.max(Math.abs(vx), 1200f)
-        return (remaining / speed * 1000f).toLong().coerceIn(260L, 440L)
+        return (remaining / speed * 1000f).toLong().coerceIn(280L, 460L)
     }
 
     private fun onDragEnd(dx: Float, vx: Float) {
@@ -333,17 +367,21 @@ class HomeActivity : Activity() {
             when (dragMode) {
                 1 -> if (inc != null) {
                     val complete = -dx > w * 0.3f || vx < -800f
+                    val search = incomingSearch
                     animating = true
                     if (complete) {
                         current = inc
                         inDrawer = true
-                        val search = incomingSearch
                         val dur = animDur(Math.abs(inc.translationX), vx)
                         cur.animate().translationX(-w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction { container.removeView(cur) }.start()
+                            .withEndAction {
+                                layer(cur, false)
+                                container.removeView(cur)
+                            }.start()
                         inc.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
                             .withEndAction {
                                 animating = false
+                                layer(inc, false)
                                 if (search != null && Prefs.getAutoKeyboard(this)) {
                                     search.requestFocus()
                                     val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -352,10 +390,13 @@ class HomeActivity : Activity() {
                             }.start()
                     } else {
                         val dur = animDur(Math.abs(cur.translationX), vx)
-                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip).start()
+                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
+                            .withEndAction { layer(cur, false) }.start()
                         inc.animate().translationX(w).setDuration(dur).setInterpolator(ip)
                             .withEndAction {
-                                container.removeView(inc)
+                                layer(inc, false)
+                                inc.visibility = View.INVISIBLE
+                                if (search != null) prebuilt = Pair(inc, search)
                                 animating = false
                             }.start()
                     }
@@ -368,14 +409,23 @@ class HomeActivity : Activity() {
                         inDrawer = false
                         val dur = animDur(Math.abs(inc.translationX), vx)
                         cur.animate().translationX(w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction { container.removeView(cur) }.start()
+                            .withEndAction {
+                                layer(cur, false)
+                                container.removeView(cur)
+                            }.start()
                         inc.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
-                            .withEndAction { animating = false }.start()
+                            .withEndAction {
+                                layer(inc, false)
+                                animating = false
+                                schedulePrebuild()
+                            }.start()
                     } else {
                         val dur = animDur(Math.abs(cur.translationX), vx)
-                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip).start()
+                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
+                            .withEndAction { layer(cur, false) }.start()
                         inc.animate().translationX(-w).setDuration(dur).setInterpolator(ip)
                             .withEndAction {
+                                layer(inc, false)
                                 container.removeView(inc)
                                 animating = false
                             }.start()
@@ -464,12 +514,13 @@ class HomeActivity : Activity() {
     private fun appRow(
         text: CharSequence,
         size: Float,
+        rf: Prefs.ResolvedFont,
         onClick: () -> Unit,
         onLong: (() -> Unit)? = null
     ): TextView {
         val tv = TextView(this)
         tv.text = text
-        Prefs.applyFont(this, tv)
+        Prefs.style(rf, tv)
         tv.textSize = size
         tv.setTextColor(Color.WHITE)
         tv.setPadding(0, dp(10), 0, dp(10))
@@ -477,47 +528,9 @@ class HomeActivity : Activity() {
         return tv
     }
 
-    private fun clockText(format: String, size: Float) = TextClock(this).apply {
-        format24Hour = format
-        format12Hour = format
-        Prefs.applyFont(this@HomeActivity, this)
-        textSize = size
-        setTextColor(Color.WHITE)
-        includeFontPadding = false
-    }
-
-    private fun dateText(size: Float) = TextClock(this).apply {
-        format24Hour = "EEEE d MMMM"
-        format12Hour = "EEEE d MMMM"
-        Prefs.applyFont(this@HomeActivity, this)
-        textSize = size
-        setTextColor(Color.LTGRAY)
-    }
-
-    private fun clockViews(): List<View> = when (Prefs.getClock(this)) {
-        0 -> listOf(clockText("HH:mm", 56f))
-        1 -> listOf(clockText("HH:mm", 28f))
-        2 -> listOf(clockText("HH", 72f), clockText("mm", 72f))
-        3 -> listOf(clockText("h:mm a", 44f))
-        else -> emptyList()
-    }
-
-    private fun buildRingClock(): View {
-        val box = FrameLayout(this)
-        box.addView(ClockRingView(this), lp())
-        val center = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-        }
-        center.addView(clockText("HH:mm", 52f))
-        center.addView(dateText(14f).apply { setPadding(0, dp(4), 0, 0) })
-        box.addView(center, lp())
-        return box
-    }
-
     private fun frame(content: View): FrameLayout {
         val f = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        val bmp = wallpaper()
+        val bmp = UiKit.wallpaper(this)
         if (bmp != null) {
             f.addView(ImageView(this).apply {
                 setImageBitmap(bmp)
@@ -556,57 +569,45 @@ class HomeActivity : Activity() {
     }
 
     private fun buildHome(): View {
-        val ring = Prefs.getClock(this) == 5
+        val rf = Prefs.resolveFont(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(32), dp(72), dp(32), dp(24))
         }
 
-        val header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            if (ring) gravity = Gravity.CENTER_HORIZONTAL
-            setOnLongClickListener {
-                openSettings()
-                true
-            }
-        }
-        if (ring) {
-            header.addView(buildRingClock(), LinearLayout.LayoutParams(dp(250), dp(250)))
-        } else {
-            for (v in clockViews()) header.addView(v)
-            header.addView(dateText(15f).apply { setPadding(0, dp(4), 0, 0) })
+        val header = UiKit.clockHeader(this, rf)
+        header.setOnLongClickListener {
+            openSettings()
+            true
         }
         val status = Prefs.statusLabel(this)
         if (status.isNotEmpty()) {
-            header.addView(TextView(this).apply {
-                text = status
-                Prefs.applyFont(this@HomeActivity, this)
-                textSize = 13f
-                setTextColor(Color.GRAY)
-                setPadding(0, dp(6), 0, 0)
-            })
+            header.addView(UiKit.statusView(this, rf, status), LinearLayout.LayoutParams(-2, -2))
         }
-        content.addView(header)
+        content.addView(header, LinearLayout.LayoutParams(-1, -2))
 
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(0, dp(48), 0, 0)
         }
-        val pm = packageManager
         val size = Prefs.getHomeText(this).toFloat()
         val allowed = Prefs.getAllowed(this)
-        val apps = Prefs.launchableApps(this).filter { it.activityInfo.packageName in allowed }
+        val apps = AppCache.get(this, true).filter { it.pkg in allowed }
         if (apps.isEmpty()) {
             list.addView(TextView(this).apply {
-                text = "Houd de klok of datum ingedrukt om apps te kiezen"
-                Prefs.applyFont(this@HomeActivity, this)
+                text = Prefs.tr(
+                    this@HomeActivity,
+                    "Houd de klok of datum ingedrukt om apps te kiezen",
+                    "Long-press the clock or date to choose apps"
+                )
+                Prefs.style(rf, this)
                 textSize = 16f
                 setTextColor(Color.GRAY)
             })
         }
-        for (ri in apps) {
-            val pkg = ri.activityInfo.packageName
-            list.addView(appRow(ri.loadLabel(pm), size, { launchApp(pkg) }, { openAppInfo(pkg) }))
+        for (a in apps) {
+            val pkg = a.pkg
+            list.addView(appRow(a.label, size, rf, { launchApp(pkg) }, { openAppInfo(pkg) }))
         }
         content.addView(ScrollView(this).apply {
             addView(list)
@@ -630,16 +631,14 @@ class HomeActivity : Activity() {
     }
 
     private fun buildDrawer(): Pair<View, EditText> {
+        val rf = Prefs.resolveFont(this)
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.BLACK)
             setPadding(dp(28), dp(56), dp(8), dp(16))
         }
         val size = Prefs.getDrawerText(this).toFloat()
-        val pm = packageManager
-        val all = Prefs.launchableApps(this, true).map {
-            Pair(it.loadLabel(pm).toString(), it.activityInfo.packageName)
-        }
+        val all = AppCache.get(this, true)
 
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val scroll = ScrollView(this).apply {
@@ -648,7 +647,7 @@ class HomeActivity : Activity() {
         }
         val index = AlphaIndexView(this)
         val firstRows = HashMap<String, View>()
-        var shown: List<Pair<String, String>> = all
+        var shown: List<AppEntry> = all
 
         fun open(pkg: String) {
             showMinimal(false)
@@ -657,14 +656,15 @@ class HomeActivity : Activity() {
 
         fun populate(q: String) {
             val nq = norm(q)
-            shown = if (nq.isEmpty()) all else all.filter { norm(it.first).contains(nq) }
+            shown = if (nq.isEmpty()) all else all.filter { norm(it.label).contains(nq) }
             list.removeAllViews()
             firstRows.clear()
             val letters = ArrayList<String>()
-            for ((label, pkg) in shown) {
-                val row = appRow(label, size, { open(pkg) }, { openAppInfo(pkg) })
+            for (a in shown) {
+                val pkg = a.pkg
+                val row = appRow(a.label, size, rf, { open(pkg) }, { openAppInfo(pkg) })
                 list.addView(row)
-                val l = initial(label)
+                val l = initial(a.label)
                 if (!firstRows.containsKey(l)) {
                     firstRows[l] = row
                     letters.add(l)
@@ -678,10 +678,10 @@ class HomeActivity : Activity() {
         index.onLetter = { l -> firstRows[l]?.let { scroll.scrollTo(0, it.top) } }
 
         val search = EditText(this).apply {
-            hint = "Zoek een app"
+            hint = Prefs.tr(this@HomeActivity, "Zoek een app", "Search for an app")
             setHintTextColor(Color.GRAY)
             setTextColor(Color.WHITE)
-            Prefs.applyFont(this@HomeActivity, this)
+            Prefs.style(rf, this)
             textSize = 24f
             setSingleLine(true)
             imeOptions = EditorInfo.IME_ACTION_GO
@@ -692,14 +692,14 @@ class HomeActivity : Activity() {
                     val q = s?.toString() ?: ""
                     populate(q)
                     if (Prefs.getAutoOpen(this@HomeActivity) && norm(q).isNotEmpty() && shown.size == 1) {
-                        open(shown[0].second)
+                        open(shown[0].pkg)
                     }
                 }
                 override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                 override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
             })
             setOnEditorActionListener { _, _, _ ->
-                if (shown.isNotEmpty()) open(shown[0].second)
+                if (shown.isNotEmpty()) open(shown[0].pkg)
                 true
             }
         }
@@ -839,6 +839,12 @@ class ClockRingView(ctx: Context) : View(ctx) {
         override fun onReceive(c: Context, i: Intent) {
             readBattery(i)
         }
+    }
+
+    fun setColor(col: Int) {
+        arc.color = col
+        track.color = Color.argb(35, Color.red(col), Color.green(col), Color.blue(col))
+        invalidate()
     }
 
     private fun readBattery(i: Intent?) {
