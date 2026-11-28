@@ -4,11 +4,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ResolveInfo
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.graphics.Typeface
 import android.os.BatteryManager
+import android.view.Gravity
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextClock
 import android.widget.TextView
 import java.io.File
 import java.util.Calendar
+import java.util.Locale
 
 object Prefs {
     const val MODE_AUTO = 0
@@ -17,16 +28,60 @@ object Prefs {
     const val MODE_CHARGING = 3
     const val MODE_DOUBLE_HOME = 4
     const val MODE_AUTOMATION = 5
-
-    val modeNames = listOf(
-        "Schema: school- en slaaptijd (Home-knop)",
-        "Altijd minimalistisch (Home-knop)",
-        "Altijd uit (normale launcher)",
-        "Aan de lader (Home-knop)",
-        "Dubbel op de Home-knop drukken",
-        "Automatisering (MacroDroid/Tasker)"
-    )
     const val CUSTOM_FONT_NAME = "Eigen lettertype (importeren)"
+    const val CLOCK_RING = 5
+    const val CLOCK_CUSTOM = 6
+
+    private fun sp(c: Context) = c.getSharedPreferences("focus", Context.MODE_PRIVATE)
+
+    // ---------- Taal ----------
+
+    fun getLang(c: Context): Int = sp(c).getInt("lang", 0)
+    fun setLang(c: Context, v: Int) = sp(c).edit().putInt("lang", v).apply()
+
+    fun tr(c: Context, nl: String, en: String): String = if (getLang(c) == 1) en else nl
+
+    fun localized(base: Context): Context {
+        val loc = Locale(if (getLang(base) == 1) "en" else "nl")
+        Locale.setDefault(loc)
+        val cfg = Configuration(base.resources.configuration)
+        cfg.setLocale(loc)
+        return base.createConfigurationContext(cfg)
+    }
+
+    fun modeNames(c: Context) = listOf(
+        tr(c, "Schema: school- en slaaptijd (Home-knop)", "Schedule: school and sleep time (Home button)"),
+        tr(c, "Altijd minimalistisch (Home-knop)", "Always minimalist (Home button)"),
+        tr(c, "Altijd uit (normale launcher)", "Always off (normal launcher)"),
+        tr(c, "Aan de lader (Home-knop)", "While charging (Home button)"),
+        tr(c, "Dubbel op de Home-knop drukken", "Double-press the Home button"),
+        tr(c, "Automatisering (MacroDroid/Tasker)", "Automation (MacroDroid/Tasker)")
+    )
+
+    fun clockNames(c: Context) = listOf(
+        tr(c, "Groot digitaal", "Large digital"),
+        tr(c, "Klein digitaal", "Small digital"),
+        tr(c, "Gestapeld (uren boven minuten)", "Stacked (hours above minutes)"),
+        tr(c, "12-uurs met am/pm", "12-hour with am/pm"),
+        tr(c, "Geen klok", "No clock"),
+        tr(c, "Gecentreerd met accu-ring", "Centered with battery ring"),
+        tr(c, "Eigen klokstijl", "Custom clock style")
+    )
+
+    private val colorHex = listOf(
+        "#FFFFFF", "#BBBBBB", "#FF5252", "#FFA726", "#FFEE58",
+        "#66BB6A", "#26C6DA", "#42A5F5", "#AB47BC", "#F06292"
+    )
+
+    fun colorNames(c: Context) = listOf(
+        tr(c, "Wit", "White"), tr(c, "Lichtgrijs", "Light gray"), tr(c, "Rood", "Red"),
+        tr(c, "Oranje", "Orange"), tr(c, "Geel", "Yellow"), tr(c, "Groen", "Green"),
+        tr(c, "Cyaan", "Cyan"), tr(c, "Blauw", "Blue"), tr(c, "Paars", "Purple"), tr(c, "Roze", "Pink")
+    )
+
+    fun colorOf(i: Int): Int = Color.parseColor(colorHex[i.coerceIn(0, colorHex.size - 1)])
+
+    // ---------- Lettertypes ----------
 
     data class FontStyle(
         val name: String,
@@ -35,6 +90,8 @@ object Prefs {
         val caps: Boolean,
         val spacing: Float
     )
+
+    class ResolvedFont(val tf: Typeface, val caps: Boolean, val spacing: Float)
 
     private val builtinFonts = listOf(
         FontStyle("Dun (standaard)", "sans-serif-light", Typeface.NORMAL, false, 0f),
@@ -59,12 +116,27 @@ object Prefs {
         FontStyle("Casual", "casual", Typeface.NORMAL, false, 0f)
     )
 
-    val clockNames = listOf(
-        "Groot digitaal", "Klein digitaal", "Gestapeld (uren boven minuten)",
-        "12-uurs met am/pm", "Geen klok", "Gecentreerd met accu-ring"
+    private val fontNamesEn = mapOf(
+        "Dun (standaard)" to "Thin (default)",
+        "Dun, wijd" to "Thin, wide",
+        "Normaal" to "Normal",
+        "Vet" to "Bold",
+        "Sci-fi (wijde hoofdletters)" to "Sci-fi (wide capitals)",
+        "Arcade (vet, hoofdletters)" to "Arcade (bold, capitals)",
+        "Modern (strak, hoofdletters)" to "Modern (sleek, capitals)",
+        "Smal" to "Narrow",
+        "Smal, hoofdletters" to "Narrow, capitals",
+        "Kleine hoofdletters" to "Small caps",
+        "Serif cursief" to "Serif italic",
+        "Storybook (serif, vet cursief)" to "Storybook (serif, bold italic)",
+        "Epic (serif, hoofdletters)" to "Epic (serif, capitals)",
+        "Terminal, hoofdletters" to "Terminal, capitals",
+        "Handschrift" to "Handwriting",
+        CUSTOM_FONT_NAME to "Own font (import)"
     )
 
-    // ---------- Lettertypes ----------
+    fun fontDisplayName(c: Context, f: FontStyle): String =
+        if (getLang(c) == 1) (fontNamesEn[f.name] ?: f.name) else f.name
 
     private var assetFontsCache: List<FontStyle>? = null
     private val assetCache = HashMap<String, Typeface?>()
@@ -148,12 +220,18 @@ object Prefs {
         return allFonts(c).firstOrNull { it.name == name } ?: builtinFonts[0]
     }
 
-    fun applyFont(c: Context, tv: TextView) {
+    fun resolveFont(c: Context): ResolvedFont {
         val f = getFont(c)
-        tv.typeface = typefaceFor(c, f)
-        tv.isAllCaps = f.caps
-        tv.letterSpacing = f.spacing
+        return ResolvedFont(typefaceFor(c, f), f.caps, f.spacing)
     }
+
+    fun style(rf: ResolvedFont, tv: TextView) {
+        tv.typeface = rf.tf
+        tv.isAllCaps = rf.caps
+        tv.letterSpacing = rf.spacing
+    }
+
+    fun applyFont(c: Context, tv: TextView) = style(resolveFont(c), tv)
 
     // ---------- Schema ----------
 
@@ -163,8 +241,6 @@ object Prefs {
         "sleepStart" to 23 * 60,
         "sleepEnd" to 7 * 60
     )
-
-    private fun sp(c: Context) = c.getSharedPreferences("focus", Context.MODE_PRIVATE)
 
     fun getTime(c: Context, key: String): Int = sp(c).getInt(key, defaults.getValue(key))
     fun setTime(c: Context, key: String, minutes: Int) = sp(c).edit().putInt(key, minutes).apply()
@@ -193,7 +269,7 @@ object Prefs {
 
     // ---------- Uiterlijk ----------
 
-    fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, clockNames.size - 1)
+    fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, 6)
     fun setClock(c: Context, i: Int) = sp(c).edit().putInt("clock", i).apply()
 
     fun getDim(c: Context): Int = sp(c).getInt("dim", 40)
@@ -204,6 +280,24 @@ object Prefs {
 
     fun getDrawerText(c: Context): Int = sp(c).getInt("drawerText", 24)
     fun setDrawerText(c: Context, v: Int) = sp(c).edit().putInt("drawerText", v).apply()
+
+    // Eigen klokstijl
+    fun getCFormat(c: Context): String = sp(c).getString("cFormat", "HH:mm") ?: "HH:mm"
+    fun setCFormat(c: Context, v: String) = sp(c).edit().putString("cFormat", v).apply()
+    fun getCDateFormat(c: Context): String = sp(c).getString("cDateFormat", "EEEE d MMMM") ?: "EEEE d MMMM"
+    fun setCDateFormat(c: Context, v: String) = sp(c).edit().putString("cDateFormat", v).apply()
+    fun getCSize(c: Context): Int = sp(c).getInt("cSize", 56)
+    fun setCSize(c: Context, v: Int) = sp(c).edit().putInt("cSize", v).apply()
+    fun getCAlign(c: Context): Int = sp(c).getInt("cAlign", 0)
+    fun setCAlign(c: Context, v: Int) = sp(c).edit().putInt("cAlign", v).apply()
+    fun getCColor(c: Context): Int = sp(c).getInt("cColor", 0)
+    fun setCColor(c: Context, v: Int) = sp(c).edit().putInt("cColor", v).apply()
+    fun getCStacked(c: Context): Boolean = sp(c).getBoolean("cStacked", false)
+    fun setCStacked(c: Context, v: Boolean) = sp(c).edit().putBoolean("cStacked", v).apply()
+    fun getCRing(c: Context): Boolean = sp(c).getBoolean("cRing", false)
+    fun setCRing(c: Context, v: Boolean) = sp(c).edit().putBoolean("cRing", v).apply()
+    fun getCDate(c: Context): Boolean = sp(c).getBoolean("cDate", true)
+    fun setCDate(c: Context, v: Boolean) = sp(c).edit().putBoolean("cDate", v).apply()
 
     // ---------- Gebaren en zoeken ----------
 
@@ -219,8 +313,7 @@ object Prefs {
     fun getSwipeRightApp(c: Context): String? = sp(c).getString("swipeRightApp", null)
     fun setSwipeRightApp(c: Context, pkg: String?) = sp(c).edit().putString("swipeRightApp", pkg).apply()
 
-    // ---------- Snelkoppelingen onderaan (0 = links, 1 = rechts) ----------
-
+    // Snelkoppelingen onderaan (0 = links, 1 = rechts)
     fun getShortcutApp(c: Context, side: Int): String? = sp(c).getString("shortcutApp$side", null)
     fun setShortcutApp(c: Context, side: Int, pkg: String?) =
         sp(c).edit().putString("shortcutApp$side", pkg).apply()
@@ -259,19 +352,19 @@ object Prefs {
 
     fun statusLabel(c: Context): String {
         when (getMode(c)) {
-            MODE_ALWAYS_MINIMAL -> return "Focusmodus aan"
-            MODE_CHARGING -> return "Aan de lader"
-            MODE_AUTOMATION -> return "Focus actief"
-            MODE_DOUBLE_HOME -> return "Dubbel op Home om terug te gaan"
+            MODE_ALWAYS_MINIMAL -> return tr(c, "Focusmodus aan", "Focus mode on")
+            MODE_CHARGING -> return tr(c, "Aan de lader", "Charging")
+            MODE_AUTOMATION -> return tr(c, "Focus actief", "Focus active")
+            MODE_DOUBLE_HOME -> return tr(c, "Dubbel op Home om terug te gaan", "Double-press Home to go back")
         }
         val cal = Calendar.getInstance()
         val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
         val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
         if (weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd")))
-            return "Schooltijd · tot " + fmt(getTime(c, "schoolEnd"))
+            return tr(c, "Schooltijd · tot ", "School time · until ") + fmt(getTime(c, "schoolEnd"))
         if (inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd")))
-            return "Slaaptijd · tot " + fmt(getTime(c, "sleepEnd"))
+            return tr(c, "Slaaptijd · tot ", "Sleep time · until ") + fmt(getTime(c, "sleepEnd"))
         return ""
     }
 
@@ -280,12 +373,215 @@ object Prefs {
         return c.packageManager.queryIntentActivities(i, 0)
             .filter { it.activityInfo.packageName != c.packageName }
     }
+}
 
-    fun launchableApps(c: Context, includeSelf: Boolean = false): List<ResolveInfo> {
+// ---------- App-lijst met labels in het geheugen (sorteren met loadLabel was traag) ----------
+
+data class AppEntry(val label: String, val pkg: String)
+
+object AppCache {
+    private var list: List<AppEntry>? = null
+    private var stamp = 0L
+
+    fun get(c: Context, includeSelf: Boolean, force: Boolean = false): List<AppEntry> {
+        val now = System.currentTimeMillis()
+        var l = list
+        if (l == null || force || now - stamp > 30000L) {
+            l = load(c)
+            list = l
+            stamp = now
+        }
+        return l.filter { includeSelf || it.pkg != c.packageName }
+    }
+
+    private fun load(c: Context): List<AppEntry> {
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         val pm = c.packageManager
         return pm.queryIntentActivities(i, 0)
-            .filter { includeSelf || it.activityInfo.packageName != c.packageName }
-            .sortedBy { it.loadLabel(pm).toString().lowercase() }
+            .map { AppEntry(it.loadLabel(pm).toString(), it.activityInfo.packageName) }
+            .distinctBy { it.pkg }
+            .sortedBy { it.label.lowercase() }
+    }
+}
+
+// ---------- Gedeelde bouwstenen voor het startscherm en de voorvertoning ----------
+
+object UiKit {
+    private var wpBitmap: Bitmap? = null
+    private var wpStamp = 0L
+
+    fun dp(c: Context, v: Int) = (v * c.resources.displayMetrics.density).toInt()
+
+    fun wallpaper(c: Context): Bitmap? {
+        val f = File(c.filesDir, "wallpaper.jpg")
+        if (!f.exists()) {
+            wpBitmap = null
+            wpStamp = 0L
+            return null
+        }
+        if (f.lastModified() != wpStamp) {
+            wpBitmap = BitmapFactory.decodeFile(f.path)
+            wpStamp = f.lastModified()
+        }
+        return wpBitmap
+    }
+
+    private fun clockText(c: Context, rf: Prefs.ResolvedFont, format: String, size: Float, color: Int) =
+        TextClock(c).apply {
+            format24Hour = format
+            format12Hour = format
+            Prefs.style(rf, this)
+            textSize = size
+            setTextColor(color)
+            includeFontPadding = false
+        }
+
+    private fun dateText(c: Context, rf: Prefs.ResolvedFont, format: String, size: Float, color: Int) =
+        TextClock(c).apply {
+            format24Hour = format
+            format12Hour = format
+            Prefs.style(rf, this)
+            textSize = size
+            setTextColor(color)
+            setPadding(0, dp(c, 4), 0, 0)
+        }
+
+    private fun ringBox(c: Context, color: Int, inner: List<View>): FrameLayout {
+        val box = FrameLayout(c)
+        val ring = ClockRingView(c)
+        ring.setColor(color)
+        box.addView(ring, FrameLayout.LayoutParams(-1, -1))
+        val center = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
+        for (v in inner) center.addView(v, LinearLayout.LayoutParams(-2, -2))
+        box.addView(center, FrameLayout.LayoutParams(-1, -1))
+        return box
+    }
+
+    fun textGravity(c: Context): Int = when (Prefs.getClock(c)) {
+        Prefs.CLOCK_RING -> Gravity.CENTER_HORIZONTAL
+        Prefs.CLOCK_CUSTOM -> when (Prefs.getCAlign(c)) {
+            1 -> Gravity.CENTER_HORIZONTAL
+            2 -> Gravity.END
+            else -> Gravity.START
+        }
+        else -> Gravity.START
+    }
+
+    fun clockHeader(c: Context, rf: Prefs.ResolvedFont): LinearLayout {
+        val h = LinearLayout(c)
+        h.orientation = LinearLayout.VERTICAL
+        h.gravity = textGravity(c)
+        val date = "EEEE d MMMM"
+        val white = Color.WHITE
+        fun add(v: View) = h.addView(v, LinearLayout.LayoutParams(-2, -2))
+        when (Prefs.getClock(c)) {
+            0 -> {
+                add(clockText(c, rf, "HH:mm", 56f, white))
+                add(dateText(c, rf, date, 15f, Color.LTGRAY))
+            }
+            1 -> {
+                add(clockText(c, rf, "HH:mm", 28f, white))
+                add(dateText(c, rf, date, 15f, Color.LTGRAY))
+            }
+            2 -> {
+                add(clockText(c, rf, "HH", 72f, white))
+                add(clockText(c, rf, "mm", 72f, white))
+                add(dateText(c, rf, date, 15f, Color.LTGRAY))
+            }
+            3 -> {
+                add(clockText(c, rf, "h:mm a", 44f, white))
+                add(dateText(c, rf, date, 15f, Color.LTGRAY))
+            }
+            4 -> add(dateText(c, rf, date, 15f, Color.LTGRAY))
+            Prefs.CLOCK_RING -> {
+                val box = ringBox(
+                    c, white, listOf(
+                        clockText(c, rf, "HH:mm", 52f, white),
+                        dateText(c, rf, date, 14f, Color.LTGRAY)
+                    )
+                )
+                h.addView(box, LinearLayout.LayoutParams(dp(c, 250), dp(c, 250)))
+            }
+            else -> {
+                val size = Prefs.getCSize(c).toFloat()
+                val color = Prefs.colorOf(Prefs.getCColor(c))
+                val fmt = Prefs.getCFormat(c).ifBlank { "HH:mm" }
+                val dateFmt = Prefs.getCDateFormat(c).ifBlank { date }
+                val dateSize = Math.max(12f, size * 0.28f)
+                val timeViews: List<View> = if (Prefs.getCStacked(c)) {
+                    listOf(clockText(c, rf, "HH", size, color), clockText(c, rf, "mm", size, color))
+                } else {
+                    listOf(clockText(c, rf, fmt, size, color))
+                }
+                val dateView: View? =
+                    if (Prefs.getCDate(c)) dateText(c, rf, dateFmt, dateSize, Color.LTGRAY) else null
+                if (Prefs.getCRing(c)) {
+                    val inner = ArrayList<View>(timeViews)
+                    if (dateView != null) inner.add(dateView)
+                    val d = dp(c, (size * 4.5f).toInt().coerceIn(200, 330))
+                    h.addView(ringBox(c, color, inner), LinearLayout.LayoutParams(d, d))
+                } else {
+                    for (v in timeViews) add(v)
+                    if (dateView != null) add(dateView)
+                }
+            }
+        }
+        return h
+    }
+
+    fun statusView(c: Context, rf: Prefs.ResolvedFont, text: String) = TextView(c).apply {
+        this.text = text
+        Prefs.style(rf, this)
+        textSize = 13f
+        setTextColor(Color.GRAY)
+        setPadding(0, dp(c, 6), 0, 0)
+    }
+
+    // Voorvertoning in de instellingen: zelfde bouwstenen als het echte scherm
+    fun preview(c: Context): View {
+        val rf = Prefs.resolveFont(c)
+        val frame = FrameLayout(c)
+        frame.setBackgroundColor(Color.BLACK)
+        val bmp = wallpaper(c)
+        if (bmp != null) {
+            frame.addView(ImageView(c).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(-1, -1))
+            val a = Prefs.getDim(c) * 255 / 100
+            frame.addView(View(c).apply { setBackgroundColor(Color.argb(a, 0, 0, 0)) },
+                FrameLayout.LayoutParams(-1, -1))
+        }
+        val content = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 24), dp(c, 24), dp(c, 24), dp(c, 16))
+        }
+        content.addView(clockHeader(c, rf), LinearLayout.LayoutParams(-1, -2))
+        content.addView(
+            statusView(c, rf, Prefs.tr(c, "Schooltijd · tot 15:30", "School time · until 15:30")),
+            LinearLayout.LayoutParams(-2, -2)
+        )
+        val allowed = Prefs.getAllowed(c)
+        var names = AppCache.get(c, true).filter { it.pkg in allowed }.take(3).map { it.label }
+        if (names.isEmpty()) names = listOf("WhatsApp", "Spotify", "Camera")
+        val list = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(c, 24), 0, 0)
+        }
+        for (n in names) {
+            list.addView(TextView(c).apply {
+                text = n
+                Prefs.style(rf, this)
+                textSize = Prefs.getHomeText(c).toFloat()
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(c, 8), 0, dp(c, 8))
+            })
+        }
+        content.addView(list, LinearLayout.LayoutParams(-1, -2))
+        frame.addView(content, FrameLayout.LayoutParams(-1, -2))
+        return frame
     }
 }
