@@ -16,6 +16,7 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
@@ -83,6 +84,7 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        AppState.homeVisible = true
         if (needsRefresh) {
             needsRefresh = false
             if (current != null && !inDrawer) showMinimal(false)
@@ -90,6 +92,7 @@ class HomeActivity : Activity() {
     }
 
     override fun onPause() {
+        AppState.homeVisible = false
         abortDrag()
         super.onPause()
     }
@@ -978,6 +981,45 @@ class TriggerReceiver : BroadcastReceiver() {
 class FocusAccessibilityService : AccessibilityService() {
     private var lastRecentsAt = 0L
     private var lastRedirectAt = 0L
+    private var lastActive: Boolean? = null
+    private var lastPkg = ""
+    private var lastCls = ""
+
+    private fun screenOn(c: Context): Boolean =
+        (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+
+    // Elke minuut: is het schema net begonnen of afgelopen?
+    private val tickReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            checkSchedule(c)
+        }
+    }
+
+    private fun checkSchedule(c: Context) {
+        if (Prefs.getMode(c) != Prefs.MODE_AUTO) {
+            lastActive = null
+            return
+        }
+        val active = Prefs.isMinimalNow(c)
+        val prev = lastActive
+        lastActive = active
+        if (!Prefs.getTrigTime(c) || prev == null || prev == active) return
+        if (active) {
+            // Alleen wisselen als je nu op je gewone startscherm staat, niet midden in een app
+            val real = Prefs.getRealLauncher(c)
+            val onRealHome = real != null && lastPkg == real && !lastCls.contains("recent", true)
+            if (onRealHome && screenOn(c)) goMinimal()
+        } else if (AppState.homeVisible && screenOn(c)) {
+            pressHome()
+        }
+    }
+
+    private fun pressHome() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRedirectAt < 1500L) return
+        lastRedirectAt = now
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
 
     private val unlockReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -1011,14 +1053,24 @@ class FocusAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             // geen ontgrendel-trigger beschikbaar
         }
+        lastActive = if (Prefs.getMode(this) == Prefs.MODE_AUTO) Prefs.isMinimalNow(this) else null
+        try {
+            registerReceiver(tickReceiver, IntentFilter(Intent.ACTION_TIME_TICK))
+        } catch (e: Exception) {
+            // geen tijd-trigger beschikbaar
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val e = event ?: return
         if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        if (!Prefs.getTrigRecents(this)) return
         val pkg = e.packageName?.toString() ?: return
         val cls = e.className?.toString() ?: ""
+        if (pkg != "com.android.systemui") {
+            lastPkg = pkg
+            lastCls = cls
+        }
+        if (!Prefs.getTrigRecents(this)) return
         Prefs.pushEvent(this, "$pkg / $cls")
         val now = SystemClock.elapsedRealtime()
         if (cls.contains("recent", true) || pkg.contains("recent", true)) {
@@ -1039,6 +1091,17 @@ class FocusAccessibilityService : AccessibilityService() {
         } catch (e: Exception) {
             // al afgemeld
         }
+        try {
+            unregisterReceiver(tickReceiver)
+        } catch (e: Exception) {
+            // al afgemeld
+        }
         super.onDestroy()
     }
+}
+
+// Houdt bij of het minimalistische scherm zichtbaar is
+object AppState {
+    @Volatile
+    var homeVisible = false
 }
