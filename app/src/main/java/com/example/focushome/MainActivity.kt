@@ -7,11 +7,13 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Gravity
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
@@ -26,6 +28,7 @@ import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import java.io.File
+import java.util.Calendar
 
 class MainActivity : Activity() {
 
@@ -120,6 +123,12 @@ class MainActivity : Activity() {
 
     private fun wallpaperFile() = File(filesDir, "wallpaper.jpg")
 
+    private fun accessibilityOn(): Boolean {
+        val enabled = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES)
+            ?: return false
+        return enabled.contains("$packageName/")
+    }
+
     private fun refreshPreview() {
         val h = previewHolder ?: return
         h.removeAllViews()
@@ -160,9 +169,17 @@ class MainActivity : Activity() {
         )))
         val launchers = Prefs.homeLaunchers(this)
         val names = launchers.map { it.loadLabel(packageManager).toString() }
-        val saved = Prefs.getRealLauncher(this)
+        val saved = Prefs.getSavedLauncher(this)
         val idx = launchers.indexOfFirst { it.activityInfo.packageName == saved }
-        col.addView(spinner(listOf(t("-- kies je launcher --", "-- choose your launcher --")) + names, idx + 1) { pos ->
+        val autoPkg = Prefs.autoLauncher(this)
+        val autoName = launchers.firstOrNull { it.activityInfo.packageName == autoPkg }
+            ?.loadLabel(packageManager)?.toString()
+        val firstLabel = if (autoName != null) {
+            t("-- automatisch: $autoName --", "-- automatic: $autoName --")
+        } else {
+            t("-- kies je launcher --", "-- choose your launcher --")
+        }
+        col.addView(spinner(listOf(firstLabel) + names, idx + 1) { pos ->
             if (pos > 0) Prefs.setRealLauncher(this, launchers[pos - 1].activityInfo.packageName)
         })
 
@@ -192,12 +209,78 @@ class MainActivity : Activity() {
             "Broadcast actions (package com.example.focushome): com.example.focushome.ACTIVATE, .DEACTIVATE or .TOGGLE"
         )))
 
+        // 3b. Waar activeer je het mee?
+        col.addView(label(t("3b. Waar activeer je het mee?", "3b. What activates it?"), 16f, true))
+        col.addView(check(t("Home-knop", "Home button"), Prefs.getTrigHome(this)) {
+            Prefs.setTrigHome(this, it)
+        })
+        col.addView(check(
+            t("Apps sluiten via de recents-knop (links van Home)", "Closing apps via the recents button (left of Home)"),
+            Prefs.getTrigRecents(this)
+        ) {
+            Prefs.setTrigRecents(this, it)
+        })
+        col.addView(check(
+            t("Ontgrendelen / aan-knop (bij het aanzetten van het scherm)", "Unlocking / power button (when the screen turns on)"),
+            Prefs.getTrigUnlock(this)
+        ) {
+            Prefs.setTrigUnlock(this, it)
+        })
+        col.addView(hint(t(
+            "De laatste twee werken via een toegankelijkheidsservice van Focus Home. Die leest niets mee: hij merkt alleen welk venster opent en wanneer je ontgrendelt. Ze gelden alleen als de trigger hierboven het minimalistische scherm zou tonen.",
+            "The last two work through a Focus Home accessibility service. It reads nothing: it only notices which window opens and when you unlock. They only apply when the trigger above would show the minimalist screen."
+        )))
+        col.addView(hint(
+            t("Toegankelijkheidsservice: ", "Accessibility service: ") +
+                if (accessibilityOn()) t("AAN", "ON") else t("UIT", "OFF")
+        ))
+        col.addView(Button(this).apply {
+            text = t("Open toegankelijkheidsinstellingen", "Open accessibility settings")
+            isAllCaps = false
+            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        })
+        col.addView(hint(t(
+            "Staat de schakelaar grijs? Open dan de app-info van Focus Home, tik rechtsboven op de drie puntjes en kies Beperkte instellingen toestaan. Daarna kun je de service aanzetten.",
+            "Is the switch grayed out? Open Focus Home's app info, tap the three dots at the top right and choose Allow restricted settings. Then you can turn the service on."
+        )))
+        col.addView(Button(this).apply {
+            text = t("Open app-info van Focus Home", "Open Focus Home app info")
+            isAllCaps = false
+            setOnClickListener {
+                startActivity(
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                        .setData(Uri.fromParts("package", packageName, null))
+                )
+            }
+        })
+        if (Prefs.getTrigRecents(this)) {
+            val ev = Prefs.getEvents(this)
+            col.addView(hint(t(
+                "Laatste vensters (voor diagnose, nieuwste bovenaan):",
+                "Latest windows (for diagnosis, newest first):"
+            )))
+            col.addView(TextView(this).apply {
+                text = if (ev.isBlank()) t("(nog niets ontvangen)", "(nothing received yet)") else ev
+                textSize = 11f
+                setTextIsSelectable(true)
+                setTextColor(Color.GRAY)
+            })
+        }
+
         // 4. Tijden
-        col.addView(label(t("4. Tijden (voor de schema-trigger)", "4. Times (for the schedule trigger)"), 16f, true))
-        col.addView(timeButton(t("Schooltijd begin (ma-vr)", "School start (Mon-Fri)"), "schoolStart"))
-        col.addView(timeButton(t("Schooltijd einde (ma-vr)", "School end (Mon-Fri)"), "schoolEnd"))
-        col.addView(timeButton(t("Slaaptijd begin", "Sleep start"), "sleepStart"))
-        col.addView(timeButton(t("Slaaptijd einde", "Sleep end"), "sleepEnd"))
+        col.addView(label(t("4. Tijden en dagen (voor de schema-trigger)", "4. Times and days (for the schedule trigger)"), 16f, true))
+        col.addView(hint(t(
+            "Wit = aan op die dag. Tik op een dag om hem aan of uit te zetten. Een slaaptijd die over middernacht loopt, hoort bij de dag waarop hij begint.",
+            "White = on that day. Tap a day to switch it on or off. A sleep time that runs past midnight belongs to the day it starts on."
+        )))
+        col.addView(label(t("Schooltijd", "School time"), 15f, true))
+        col.addView(timeButton(t("Begin", "Start"), "schoolStart"))
+        col.addView(timeButton(t("Einde", "End"), "schoolEnd"))
+        col.addView(dayRow("schoolDays"))
+        col.addView(label(t("Slaaptijd", "Sleep time"), 15f, true))
+        col.addView(timeButton(t("Begin", "Start"), "sleepStart"))
+        col.addView(timeButton(t("Einde", "End"), "sleepEnd"))
+        col.addView(dayRow("sleepDays"))
 
         // 5. Uiterlijk
         col.addView(label(t("5. Uiterlijk van het ingebouwde scherm", "5. Look of the built-in screen"), 16f, true))
@@ -217,6 +300,13 @@ class MainActivity : Activity() {
                 refreshPreview()
             }
         })
+
+        if (Prefs.getClock(this) != Prefs.CLOCK_CUSTOM) {
+            col.addView(seek(t("Klokgrootte", "Clock size"), "%", 50, 200, Prefs.getClockScale(this)) {
+                Prefs.setClockScale(this, it)
+                refreshPreview()
+            })
+        }
 
         if (Prefs.getClock(this) == Prefs.CLOCK_CUSTOM) {
             col.addView(label(t("Eigen klokstijl", "Custom clock style"), 15f, true))
@@ -383,6 +473,48 @@ class MainActivity : Activity() {
         }
 
         return ScrollView(this).apply { addView(col) }
+    }
+
+    private fun dayRow(key: String): View {
+        val names = if (Prefs.getLang(this) == 1) {
+            listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        } else {
+            listOf("Ma", "Di", "Wo", "Do", "Vr", "Za", "Zo")
+        }
+        val dows = listOf(
+            Calendar.MONDAY, Calendar.TUESDAY, Calendar.WEDNESDAY, Calendar.THURSDAY,
+            Calendar.FRIDAY, Calendar.SATURDAY, Calendar.SUNDAY
+        )
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(6), 0, dp(6))
+        }
+        var mask = Prefs.getDays(this, key)
+        for (i in 0 until 7) {
+            val bit = dows[i] - 1
+            val chip = TextView(this)
+            chip.text = names[i]
+            chip.gravity = Gravity.CENTER
+            chip.textSize = 14f
+            fun paint() {
+                val on = ((mask shr bit) and 1) == 1
+                chip.background = GradientDrawable().apply {
+                    setColor(if (on) Color.WHITE else Color.rgb(60, 60, 60))
+                    cornerRadius = dp(10).toFloat()
+                }
+                chip.setTextColor(if (on) Color.BLACK else Color.LTGRAY)
+            }
+            paint()
+            chip.setOnClickListener {
+                mask = mask xor (1 shl bit)
+                Prefs.setDays(this, key, mask)
+                paint()
+            }
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.setMargins(dp(2), 0, dp(2), 0)
+            row.addView(chip, lp)
+        }
+        return row
     }
 
     private fun timeButton(title: String, key: String): Button =
