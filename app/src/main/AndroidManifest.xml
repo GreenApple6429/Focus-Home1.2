@@ -50,5 +50,18 @@
                 <action android:name="com.example.focushome.TOGGLE" />
             </intent-filter>
         </receiver>
+
+        <service
+            android:name=".FocusAccessibilityService"
+            android:exported="true"
+            android:label="Focus Home"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/focus_accessibility" />
+        </service>
     </application>
 </manifest>
