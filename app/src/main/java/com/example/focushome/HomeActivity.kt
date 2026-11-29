@@ -1,5 +1,7 @@
 package com.example.focushome
 
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -14,9 +16,11 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -24,6 +28,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.view.accessibility.AccessibilityEvent
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -40,10 +45,20 @@ class HomeActivity : Activity() {
     private lateinit var container: SwipeContainer
     private var current: View? = null
 
+    // Slepen met de vinger: een kritisch gedempte veer, zodat een snelle veeg ook één vloeiende beweging is
     private var dragMode = 0 // 0 geen, 1 start->lijst, 2 lijst->start, 3 veeg naar rechts (app)
     private var incoming: View? = null
     private var incomingSearch: EditText? = null
     private var animating = false
+    private var dragPos = 0f
+    private var dragVel = 0f
+    private var dragTarget = 0f
+    private var dragReleased = false
+    private var dragComplete = false
+    private var dragRunning = false
+    private var lastFrameNs = 0L
+    private val frameCb = Choreographer.FrameCallback { ns -> dragFrame(ns) }
+
     private var prebuilt: Pair<View, EditText>? = null
     private var needsRefresh = false
     private val prebuildRunnable = Runnable { prebuild() }
@@ -74,8 +89,14 @@ class HomeActivity : Activity() {
         }
     }
 
+    override fun onPause() {
+        abortDrag()
+        super.onPause()
+    }
+
     override fun onDestroy() {
         container.removeCallbacks(prebuildRunnable)
+        abortDrag()
         super.onDestroy()
     }
 
@@ -87,12 +108,12 @@ class HomeActivity : Activity() {
     // ---------- Trigger: wanneer tonen we het minimalistische scherm? ----------
 
     private fun route() {
-        dragMode = 0
-        incoming = null
-        animating = false
+        abortDrag()
+        val pending = System.currentTimeMillis() - Prefs.getPendingAt(this) < 4000L
+        if (pending) Prefs.setPendingAt(this, 0L)
         if (Prefs.getMode(this) == Prefs.MODE_DOUBLE_HOME) {
             routeDouble()
-        } else if (Prefs.isMinimalNow(this)) {
+        } else if (Prefs.isMinimalNow(this) && (Prefs.getTrigHome(this) || pending)) {
             goMinimal()
         } else {
             goReal()
@@ -266,10 +287,8 @@ class HomeActivity : Activity() {
     private fun showMinimal(animate: Boolean = true) {
         hideKeyboard()
         val wasDrawer = inDrawer
+        abortDrag()
         inDrawer = false
-        animating = false
-        dragMode = 0
-        incoming = null
         prebuilt = null
         swap(buildHome(), if (animate && wasDrawer) -1 else 0)
         schedulePrebuild()
@@ -293,7 +312,7 @@ class HomeActivity : Activity() {
         prebuilt = b
     }
 
-    // ---------- Slepen met de vinger (pager) ----------
+    // ---------- Slepen met de vinger ----------
 
     private fun canStartDrag(dx: Float): Boolean {
         if (animating) return false
@@ -304,8 +323,37 @@ class HomeActivity : Activity() {
         }
     }
 
+    private fun width(): Float = container.width.toFloat().coerceAtLeast(1f)
+
+    private fun clampTarget(dx: Float): Float = when (dragMode) {
+        1 -> dx.coerceIn(-width(), 0f)
+        2 -> dx.coerceIn(0f, width())
+        else -> dx.coerceAtLeast(0f)
+    }
+
+    private fun applyDrag(d: Float) {
+        val cur = current ?: return
+        val inc = incoming
+        val w = width()
+        when (dragMode) {
+            1 -> {
+                val dd = d.coerceIn(-w, 0f)
+                inc?.translationX = w + dd
+                cur.translationX = dd
+            }
+            2 -> {
+                val dd = d.coerceIn(0f, w)
+                cur.translationX = dd
+                inc?.translationX = -w + dd
+            }
+            3 -> cur.translationX = d.coerceAtLeast(0f) * 0.4f
+        }
+    }
+
     private fun onDragStart(dx: Float) {
-        val w = container.width.toFloat().coerceAtLeast(1f)
+        val w = width()
+        dragReleased = false
+        dragVel = 0f
         when {
             !inDrawer && dx < 0 -> {
                 val pb = prebuilt ?: buildDrawer().also { container.addView(it.first, lp()) }
@@ -331,116 +379,138 @@ class HomeActivity : Activity() {
                 dragMode = 2
             }
         }
-        onDragMove(dx)
+        dragTarget = clampTarget(dx)
+        dragPos = dragTarget
+        applyDrag(dragPos)
+        startFrames()
     }
 
     private fun onDragMove(dx: Float) {
-        val cur = current ?: return
-        val inc = incoming
-        val w = container.width.toFloat().coerceAtLeast(1f)
-        when (dragMode) {
-            1 -> {
-                val d = dx.coerceIn(-w, 0f)
-                inc?.translationX = w + d
-                cur.translationX = d
-            }
-            2 -> {
-                val d = dx.coerceIn(0f, w)
-                cur.translationX = d
-                inc?.translationX = -w + d
-            }
-            3 -> cur.translationX = dx.coerceAtLeast(0f) * 0.4f
-        }
-    }
-
-    private fun animDur(remaining: Float, vx: Float): Long {
-        val speed = Math.max(Math.abs(vx), 1200f)
-        return (remaining / speed * 1000f).toLong().coerceIn(280L, 460L)
+        if (dragMode == 0 || dragReleased) return
+        dragTarget = clampTarget(dx)
+        startFrames()
     }
 
     private fun onDragEnd(dx: Float, vx: Float) {
+        if (dragMode == 0 || dragReleased) return
+        val w = width()
+        dragComplete = when (dragMode) {
+            1 -> -dx > w * 0.3f || vx < -800f
+            2 -> dx > w * 0.3f || vx > 800f
+            else -> false
+        }
+        if (dragMode == 3) {
+            val pkg = Prefs.getSwipeRightApp(this)
+            if (pkg != null && (dx > w * 0.25f || vx > 800f)) launchApp(pkg, true)
+        }
+        dragTarget = when (dragMode) {
+            1 -> if (dragComplete) -w else 0f
+            2 -> if (dragComplete) w else 0f
+            else -> 0f
+        }
+        dragVel = if (dragMode == 3) 0f else vx.coerceIn(-9000f, 9000f)
+        dragReleased = true
+        animating = true
+        startFrames()
+    }
+
+    private fun startFrames() {
+        if (!dragRunning) {
+            dragRunning = true
+            lastFrameNs = 0L
+            Choreographer.getInstance().postFrameCallback(frameCb)
+        }
+    }
+
+    // Kritisch gedempte veer (smooth damp): volgt je vinger met een beetje vertraging en
+    // loopt na het loslaten door met de snelheid van je veeg.
+    private fun dragFrame(now: Long) {
+        if (!dragRunning) return
+        if (dragMode == 0) {
+            dragRunning = false
+            return
+        }
+        val dt = if (lastFrameNs == 0L) 0.016f else ((now - lastFrameNs) / 1e9f).coerceIn(0.001f, 0.05f)
+        lastFrameNs = now
+        val smooth = if (dragReleased) 0.10f else 0.05f
+        val omega = 2f / smooth
+        val x = omega * dt
+        val ex = 1f / (1f + x + 0.48f * x * x + 0.235f * x * x * x)
+        val change = dragPos - dragTarget
+        val temp = (dragVel + omega * change) * dt
+        dragVel = (dragVel - omega * temp) * ex
+        dragPos = dragTarget + (change + temp) * ex
+        applyDrag(dragPos)
+        if (dragReleased && Math.abs(dragPos - dragTarget) < 1.5f && Math.abs(dragVel) < 40f) {
+            dragRunning = false
+            applyDrag(dragTarget)
+            finishDrag()
+        } else {
+            Choreographer.getInstance().postFrameCallback(frameCb)
+        }
+    }
+
+    private fun finishDrag() {
         val cur = current
         val inc = incoming
-        val w = container.width.toFloat().coerceAtLeast(1f)
-        val ip = DecelerateInterpolator(1.6f)
-        if (cur != null) {
+        val search = incomingSearch
+        if (cur != null && inc != null) {
             when (dragMode) {
-                1 -> if (inc != null) {
-                    val complete = -dx > w * 0.3f || vx < -800f
-                    val search = incomingSearch
-                    animating = true
-                    if (complete) {
-                        current = inc
-                        inDrawer = true
-                        val dur = animDur(Math.abs(inc.translationX), vx)
-                        cur.animate().translationX(-w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                layer(cur, false)
-                                container.removeView(cur)
-                            }.start()
-                        inc.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                animating = false
-                                layer(inc, false)
-                                if (search != null && Prefs.getAutoKeyboard(this)) {
-                                    search.requestFocus()
-                                    val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-                                    imm.showSoftInput(search, 0)
-                                }
-                            }.start()
-                    } else {
-                        val dur = animDur(Math.abs(cur.translationX), vx)
-                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
-                            .withEndAction { layer(cur, false) }.start()
-                        inc.animate().translationX(w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                layer(inc, false)
-                                inc.visibility = View.INVISIBLE
-                                if (search != null) prebuilt = Pair(inc, search)
-                                animating = false
-                            }.start()
+                1 -> if (dragComplete) {
+                    current = inc
+                    inDrawer = true
+                    layer(cur, false)
+                    container.removeView(cur)
+                    layer(inc, false)
+                    if (search != null && Prefs.getAutoKeyboard(this)) {
+                        search.requestFocus()
+                        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                        imm.showSoftInput(search, 0)
                     }
+                } else {
+                    layer(cur, false)
+                    layer(inc, false)
+                    inc.visibility = View.INVISIBLE
+                    if (search != null) prebuilt = Pair(inc, search)
                 }
-                2 -> if (inc != null) {
-                    val complete = dx > w * 0.3f || vx > 800f
-                    animating = true
-                    if (complete) {
-                        current = inc
-                        inDrawer = false
-                        val dur = animDur(Math.abs(inc.translationX), vx)
-                        cur.animate().translationX(w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                layer(cur, false)
-                                container.removeView(cur)
-                            }.start()
-                        inc.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                layer(inc, false)
-                                animating = false
-                                schedulePrebuild()
-                            }.start()
-                    } else {
-                        val dur = animDur(Math.abs(cur.translationX), vx)
-                        cur.animate().translationX(0f).setDuration(dur).setInterpolator(ip)
-                            .withEndAction { layer(cur, false) }.start()
-                        inc.animate().translationX(-w).setDuration(dur).setInterpolator(ip)
-                            .withEndAction {
-                                layer(inc, false)
-                                container.removeView(inc)
-                                animating = false
-                            }.start()
-                    }
-                }
-                3 -> {
-                    cur.animate().translationX(0f).setDuration(260).setInterpolator(ip).start()
-                    val pkg = Prefs.getSwipeRightApp(this)
-                    if (pkg != null && (dx > w * 0.25f || vx > 800f)) launchApp(pkg, true)
+                2 -> if (dragComplete) {
+                    current = inc
+                    inDrawer = false
+                    layer(cur, false)
+                    container.removeView(cur)
+                    layer(inc, false)
+                    schedulePrebuild()
+                } else {
+                    layer(cur, false)
+                    layer(inc, false)
+                    container.removeView(inc)
                 }
             }
+        } else if (cur != null) {
+            layer(cur, false)
         }
         dragMode = 0
         incoming = null
         incomingSearch = null
+        animating = false
+        dragReleased = false
+        dragRunning = false
+    }
+
+    private fun abortDrag() {
+        Choreographer.getInstance().removeFrameCallback(frameCb)
+        if (dragMode != 0) {
+            current?.translationX = 0f
+            layer(current, false)
+            val inc = incoming
+            if (inc != null && inc.parent === container) container.removeView(inc)
+        }
+        dragRunning = false
+        dragReleased = false
+        dragMode = 0
+        incoming = null
+        incomingSearch = null
+        animating = false
     }
 
     private inner class SwipeContainer(ctx: Context) : FrameLayout(ctx) {
@@ -898,5 +968,77 @@ class TriggerReceiver : BroadcastReceiver() {
                 // starten vanuit de achtergrond is niet toegestaan zonder overlay-toestemming
             }
         }
+    }
+}
+
+// ---------- Toegankelijkheidsservice: apps sluiten via recents en ontgrendelen ----------
+// Leest geen schermtekst. Hij ziet alleen welk venster opent (pakket + klassenaam)
+// en wanneer het toestel ontgrendeld wordt.
+
+class FocusAccessibilityService : AccessibilityService() {
+    private var lastRecentsAt = 0L
+    private var lastRedirectAt = 0L
+
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action == Intent.ACTION_USER_PRESENT && Prefs.getTrigUnlock(c) && shouldRedirect(c)) {
+                goMinimal()
+            }
+        }
+    }
+
+    private fun shouldRedirect(c: Context): Boolean =
+        Prefs.getMode(c) != Prefs.MODE_DOUBLE_HOME && Prefs.isMinimalNow(c)
+
+    // Simuleert een Home-druk: Focus Home is het standaard startscherm en toont dan het minimalistische scherm
+    private fun goMinimal() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastRedirectAt < 1500L) return
+        lastRedirectAt = now
+        Prefs.setPendingAt(this, System.currentTimeMillis())
+        performGlobalAction(GLOBAL_ACTION_HOME)
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        val info = AccessibilityServiceInfo()
+        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+        info.notificationTimeout = 100
+        serviceInfo = info
+        try {
+            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
+        } catch (e: Exception) {
+            // geen ontgrendel-trigger beschikbaar
+        }
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        val e = event ?: return
+        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (!Prefs.getTrigRecents(this)) return
+        val pkg = e.packageName?.toString() ?: return
+        val cls = e.className?.toString() ?: ""
+        Prefs.pushEvent(this, "$pkg / $cls")
+        val now = SystemClock.elapsedRealtime()
+        if (cls.contains("recent", true) || pkg.contains("recent", true)) {
+            lastRecentsAt = now
+            return
+        }
+        val real = Prefs.getRealLauncher(this) ?: return
+        if (pkg == real && now - lastRecentsAt < 3500L && shouldRedirect(this)) {
+            goMinimal()
+        }
+    }
+
+    override fun onInterrupt() {}
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(unlockReceiver)
+        } catch (e: Exception) {
+            // al afgemeld
+        }
+        super.onDestroy()
     }
 }
