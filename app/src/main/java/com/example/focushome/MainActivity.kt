@@ -226,9 +226,19 @@ class MainActivity : Activity() {
         ) {
             Prefs.setTrigUnlock(this, it)
         })
+        col.addView(check(
+            t("Startscherm automatisch wisselen op het ingestelde tijdstip", "Switch the home screen automatically at the scheduled time"),
+            Prefs.getTrigTime(this)
+        ) {
+            Prefs.setTrigTime(this, it)
+        })
         col.addView(hint(t(
-            "De laatste twee werken via een toegankelijkheidsservice van Focus Home. Die leest niets mee: hij merkt alleen welk venster opent en wanneer je ontgrendelt. Ze gelden alleen als de trigger hierboven het minimalistische scherm zou tonen.",
-            "The last two work through a Focus Home accessibility service. It reads nothing: it only notices which window opens and when you unlock. They only apply when the trigger above would show the minimalist screen."
+            "Alleen bij de schema-trigger. Staat je scherm aan en sta je op je gewone startscherm als het schema begint, dan wisselt het vanzelf naar het minimalistische scherm. Zit je in een app, dan word je er niet uit gehaald: de wissel gebeurt zodra je naar Home gaat. Op het eindtijdstip ga je terug naar je normale launcher als je dan op het minimalistische scherm staat.",
+            "Only with the schedule trigger. If your screen is on and you're on your normal home screen when the schedule starts, it switches to the minimalist screen by itself. If you're in an app you are not pulled out: the switch happens as soon as you go Home. At the end time you go back to your normal launcher if you're on the minimalist screen then."
+        )))
+        col.addView(hint(t(
+            "De laatste drie werken via een toegankelijkheidsservice van Focus Home. Die leest niets mee: hij merkt alleen welk venster opent en wanneer je ontgrendelt. Ze gelden alleen als de trigger hierboven het minimalistische scherm zou tonen.",
+            "The last three work through a Focus Home accessibility service. It reads nothing: it only notices which window opens and when you unlock. They only apply when the trigger above would show the minimalist screen."
         )))
         col.addView(hint(
             t("Toegankelijkheidsservice: ", "Accessibility service: ") +
