@@ -305,6 +305,8 @@ object Prefs {
     fun setTrigRecents(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigRecents", v).apply()
     fun getTrigUnlock(c: Context): Boolean = sp(c).getBoolean("trigUnlock", false)
     fun setTrigUnlock(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigUnlock", v).apply()
+    fun getTrigTime(c: Context): Boolean = sp(c).getBoolean("trigTime", false)
+    fun setTrigTime(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigTime", v).apply()
     fun getPendingAt(c: Context): Long = sp(c).getLong("pendingAt", 0L)
     fun setPendingAt(c: Context, v: Long) = sp(c).edit().putLong("pendingAt", v).apply()
 
