@@ -3,6 +3,7 @@ package com.example.focushome
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
 import android.content.pm.ResolveInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -245,6 +246,11 @@ object Prefs {
     fun getTime(c: Context, key: String): Int = sp(c).getInt(key, defaults.getValue(key))
     fun setTime(c: Context, key: String, minutes: Int) = sp(c).edit().putInt(key, minutes).apply()
 
+    // Dagen per schema als bitmask: bit (Calendar.DAY_OF_WEEK - 1). Zondag = bit 0, maandag = bit 1, ...
+    fun getDays(c: Context, key: String): Int =
+        sp(c).getInt(key, if (key == "schoolDays") 62 else 127)
+    fun setDays(c: Context, key: String, v: Int) = sp(c).edit().putInt(key, v).apply()
+
     fun getMode(c: Context): Int = sp(c).getInt("mode", MODE_AUTO)
     fun setMode(c: Context, m: Int) = sp(c).edit().putInt("mode", m).apply()
 
@@ -261,7 +267,15 @@ object Prefs {
             status == BatteryManager.BATTERY_STATUS_FULL
     }
 
-    fun getRealLauncher(c: Context): String? = sp(c).getString("realLauncher", null)
+    // Eigen keuze, of anders automatisch de systeem-launcher (zodat een verse installatie meteen werkt)
+    fun autoLauncher(c: Context): String? {
+        val l = homeLaunchers(c)
+        val sys = l.firstOrNull { (it.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0 }
+        return (sys ?: l.firstOrNull())?.activityInfo?.packageName
+    }
+
+    fun getSavedLauncher(c: Context): String? = sp(c).getString("realLauncher", null)
+    fun getRealLauncher(c: Context): String? = getSavedLauncher(c) ?: autoLauncher(c)
     fun setRealLauncher(c: Context, pkg: String) = sp(c).edit().putString("realLauncher", pkg).apply()
 
     fun getMinLauncher(c: Context): String? = sp(c).getString("minLauncher", null)
@@ -280,6 +294,26 @@ object Prefs {
 
     fun getDrawerText(c: Context): Int = sp(c).getInt("drawerText", 24)
     fun setDrawerText(c: Context, v: Int) = sp(c).edit().putInt("drawerText", v).apply()
+
+    fun getClockScale(c: Context): Int = sp(c).getInt("clockScale", 100)
+    fun setClockScale(c: Context, v: Int) = sp(c).edit().putInt("clockScale", v).apply()
+
+    // Waar activeer je het mee?
+    fun getTrigHome(c: Context): Boolean = sp(c).getBoolean("trigHome", true)
+    fun setTrigHome(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigHome", v).apply()
+    fun getTrigRecents(c: Context): Boolean = sp(c).getBoolean("trigRecents", false)
+    fun setTrigRecents(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigRecents", v).apply()
+    fun getTrigUnlock(c: Context): Boolean = sp(c).getBoolean("trigUnlock", false)
+    fun setTrigUnlock(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigUnlock", v).apply()
+    fun getPendingAt(c: Context): Long = sp(c).getLong("pendingAt", 0L)
+    fun setPendingAt(c: Context, v: Long) = sp(c).edit().putLong("pendingAt", v).apply()
+
+    fun getEvents(c: Context): String = sp(c).getString("events", "") ?: ""
+    fun pushEvent(c: Context, line: String) {
+        val old = getEvents(c).split("\n").filter { it.isNotBlank() }
+        val n = (listOf(line) + old).take(6)
+        sp(c).edit().putString("events", n.joinToString("\n")).apply()
+    }
 
     // Eigen klokstijl
     fun getCFormat(c: Context): String = sp(c).getString("cFormat", "HH:mm") ?: "HH:mm"
@@ -333,6 +367,19 @@ object Prefs {
     private fun inWindow(now: Int, s: Int, e: Int) =
         if (s <= e) now in s until e else (now >= s || now < e)
 
+    // Een venster dat over middernacht loopt, hoort bij de dag waarop het begon.
+    private fun windowActive(c: Context, startKey: String, endKey: String, daysKey: String, now: Int, dow: Int): Boolean {
+        val s = getTime(c, startKey)
+        val e = getTime(c, endKey)
+        if (!inWindow(now, s, e)) return false
+        val day = if (s > e && now < e) {
+            if (dow == Calendar.SUNDAY) Calendar.SATURDAY else dow - 1
+        } else {
+            dow
+        }
+        return ((getDays(c, daysKey) shr (day - 1)) and 1) == 1
+    }
+
     fun isMinimalNow(c: Context): Boolean {
         when (getMode(c)) {
             MODE_ALWAYS_MINIMAL -> return true
@@ -344,9 +391,8 @@ object Prefs {
         val cal = Calendar.getInstance()
         val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
-        val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
-        val school = weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd"))
-        val sleep = inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd"))
+        val school = windowActive(c, "schoolStart", "schoolEnd", "schoolDays", now, dow)
+        val sleep = windowActive(c, "sleepStart", "sleepEnd", "sleepDays", now, dow)
         return school || sleep
     }
 
@@ -360,10 +406,9 @@ object Prefs {
         val cal = Calendar.getInstance()
         val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
         val dow = cal.get(Calendar.DAY_OF_WEEK)
-        val weekday = dow in Calendar.MONDAY..Calendar.FRIDAY
-        if (weekday && inWindow(now, getTime(c, "schoolStart"), getTime(c, "schoolEnd")))
+        if (windowActive(c, "schoolStart", "schoolEnd", "schoolDays", now, dow))
             return tr(c, "Schooltijd · tot ", "School time · until ") + fmt(getTime(c, "schoolEnd"))
-        if (inWindow(now, getTime(c, "sleepStart"), getTime(c, "sleepEnd")))
+        if (windowActive(c, "sleepStart", "sleepEnd", "sleepDays", now, dow))
             return tr(c, "Slaaptijd · tot ", "Sleep time · until ") + fmt(getTime(c, "sleepEnd"))
         return ""
     }
@@ -476,34 +521,36 @@ object UiKit {
         h.gravity = textGravity(c)
         val date = "EEEE d MMMM"
         val white = Color.WHITE
+        val k = Prefs.getClockScale(c) / 100f
         fun add(v: View) = h.addView(v, LinearLayout.LayoutParams(-2, -2))
         when (Prefs.getClock(c)) {
             0 -> {
-                add(clockText(c, rf, "HH:mm", 56f, white))
+                add(clockText(c, rf, "HH:mm", 56f * k, white))
                 add(dateText(c, rf, date, 15f, Color.LTGRAY))
             }
             1 -> {
-                add(clockText(c, rf, "HH:mm", 28f, white))
+                add(clockText(c, rf, "HH:mm", 28f * k, white))
                 add(dateText(c, rf, date, 15f, Color.LTGRAY))
             }
             2 -> {
-                add(clockText(c, rf, "HH", 72f, white))
-                add(clockText(c, rf, "mm", 72f, white))
+                add(clockText(c, rf, "HH", 72f * k, white))
+                add(clockText(c, rf, "mm", 72f * k, white))
                 add(dateText(c, rf, date, 15f, Color.LTGRAY))
             }
             3 -> {
-                add(clockText(c, rf, "h:mm a", 44f, white))
+                add(clockText(c, rf, "h:mm a", 44f * k, white))
                 add(dateText(c, rf, date, 15f, Color.LTGRAY))
             }
             4 -> add(dateText(c, rf, date, 15f, Color.LTGRAY))
             Prefs.CLOCK_RING -> {
                 val box = ringBox(
                     c, white, listOf(
-                        clockText(c, rf, "HH:mm", 52f, white),
-                        dateText(c, rf, date, 14f, Color.LTGRAY)
+                        clockText(c, rf, "HH:mm", 52f * k, white),
+                        dateText(c, rf, date, 14f * k.coerceIn(0.8f, 1.4f), Color.LTGRAY)
                     )
                 )
-                h.addView(box, LinearLayout.LayoutParams(dp(c, 250), dp(c, 250)))
+                val rd = dp(c, (250 * k).toInt().coerceIn(150, 400))
+                h.addView(box, LinearLayout.LayoutParams(rd, rd))
             }
             else -> {
                 val size = Prefs.getCSize(c).toFloat()
