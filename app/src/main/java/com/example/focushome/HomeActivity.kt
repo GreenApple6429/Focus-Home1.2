@@ -1,7 +1,5 @@
 package com.example.focushome
 
-import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -16,8 +14,6 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Bundle
-import android.os.PowerManager
-import android.os.SystemClock
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -29,7 +25,6 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
-import android.view.accessibility.AccessibilityEvent
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
@@ -84,7 +79,6 @@ class HomeActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        AppState.homeVisible = true
         if (needsRefresh) {
             needsRefresh = false
             if (current != null && !inDrawer) showMinimal(false)
@@ -92,7 +86,6 @@ class HomeActivity : Activity() {
     }
 
     override fun onPause() {
-        AppState.homeVisible = false
         abortDrag()
         super.onPause()
     }
@@ -112,11 +105,9 @@ class HomeActivity : Activity() {
 
     private fun route() {
         abortDrag()
-        val pending = System.currentTimeMillis() - Prefs.getPendingAt(this) < 4000L
-        if (pending) Prefs.setPendingAt(this, 0L)
         if (Prefs.getMode(this) == Prefs.MODE_DOUBLE_HOME) {
             routeDouble()
-        } else if (Prefs.isMinimalNow(this) && (Prefs.getTrigHome(this) || pending)) {
+        } else if (Prefs.isMinimalNow(this)) {
             goMinimal()
         } else {
             goReal()
@@ -950,158 +941,4 @@ class ClockRingView(ctx: Context) : View(ctx) {
         canvas.drawArc(rect, 0f, 360f, false, track)
         canvas.drawArc(rect, -90f, 360f * fraction, false, arc)
     }
-}
-
-// ---------- Trigger vanuit MacroDroid/Tasker ----------
-
-class TriggerReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
-        when (intent.action) {
-            "com.example.focushome.ACTIVATE" -> Prefs.setForced(context, true)
-            "com.example.focushome.DEACTIVATE" -> Prefs.setForced(context, false)
-            "com.example.focushome.TOGGLE" -> Prefs.setForced(context, !Prefs.getForced(context))
-            else -> return
-        }
-        if (Prefs.getMode(context) == Prefs.MODE_AUTOMATION) {
-            try {
-                context.startActivity(
-                    Intent(context, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (e: Exception) {
-                // starten vanuit de achtergrond is niet toegestaan zonder overlay-toestemming
-            }
-        }
-    }
-}
-
-// ---------- Toegankelijkheidsservice: apps sluiten via recents en ontgrendelen ----------
-// Leest geen schermtekst. Hij ziet alleen welk venster opent (pakket + klassenaam)
-// en wanneer het toestel ontgrendeld wordt.
-
-class FocusAccessibilityService : AccessibilityService() {
-    private var lastRecentsAt = 0L
-    private var lastRedirectAt = 0L
-    private var lastActive: Boolean? = null
-    private var lastPkg = ""
-    private var lastCls = ""
-
-    private fun screenOn(c: Context): Boolean =
-        (c.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
-
-    // Elke minuut: is het schema net begonnen of afgelopen?
-    private val tickReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            checkSchedule(c)
-        }
-    }
-
-    private fun checkSchedule(c: Context) {
-        if (Prefs.getMode(c) != Prefs.MODE_AUTO) {
-            lastActive = null
-            return
-        }
-        val active = Prefs.isMinimalNow(c)
-        val prev = lastActive
-        lastActive = active
-        if (!Prefs.getTrigTime(c) || prev == null || prev == active) return
-        if (active) {
-            // Alleen wisselen als je nu op je gewone startscherm staat, niet midden in een app
-            val real = Prefs.getRealLauncher(c)
-            val onRealHome = real != null && lastPkg == real && !lastCls.contains("recent", true)
-            if (onRealHome && screenOn(c)) goMinimal()
-        } else if (AppState.homeVisible && screenOn(c)) {
-            pressHome()
-        }
-    }
-
-    private fun pressHome() {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastRedirectAt < 1500L) return
-        lastRedirectAt = now
-        performGlobalAction(GLOBAL_ACTION_HOME)
-    }
-
-    private val unlockReceiver = object : BroadcastReceiver() {
-        override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_USER_PRESENT && Prefs.getTrigUnlock(c) && shouldRedirect(c)) {
-                goMinimal()
-            }
-        }
-    }
-
-    private fun shouldRedirect(c: Context): Boolean =
-        Prefs.getMode(c) != Prefs.MODE_DOUBLE_HOME && Prefs.isMinimalNow(c)
-
-    // Simuleert een Home-druk: Focus Home is het standaard startscherm en toont dan het minimalistische scherm
-    private fun goMinimal() {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastRedirectAt < 1500L) return
-        lastRedirectAt = now
-        Prefs.setPendingAt(this, System.currentTimeMillis())
-        performGlobalAction(GLOBAL_ACTION_HOME)
-    }
-
-    override fun onServiceConnected() {
-        super.onServiceConnected()
-        val info = AccessibilityServiceInfo()
-        info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-        info.feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
-        info.notificationTimeout = 100
-        serviceInfo = info
-        try {
-            registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_PRESENT))
-        } catch (e: Exception) {
-            // geen ontgrendel-trigger beschikbaar
-        }
-        lastActive = if (Prefs.getMode(this) == Prefs.MODE_AUTO) Prefs.isMinimalNow(this) else null
-        try {
-            registerReceiver(tickReceiver, IntentFilter(Intent.ACTION_TIME_TICK))
-        } catch (e: Exception) {
-            // geen tijd-trigger beschikbaar
-        }
-    }
-
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        val e = event ?: return
-        if (e.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
-        val pkg = e.packageName?.toString() ?: return
-        val cls = e.className?.toString() ?: ""
-        if (pkg != "com.android.systemui") {
-            lastPkg = pkg
-            lastCls = cls
-        }
-        if (!Prefs.getTrigRecents(this)) return
-        Prefs.pushEvent(this, "$pkg / $cls")
-        val now = SystemClock.elapsedRealtime()
-        if (cls.contains("recent", true) || pkg.contains("recent", true)) {
-            lastRecentsAt = now
-            return
-        }
-        val real = Prefs.getRealLauncher(this) ?: return
-        if (pkg == real && now - lastRecentsAt < 3500L && shouldRedirect(this)) {
-            goMinimal()
-        }
-    }
-
-    override fun onInterrupt() {}
-
-    override fun onDestroy() {
-        try {
-            unregisterReceiver(unlockReceiver)
-        } catch (e: Exception) {
-            // al afgemeld
-        }
-        try {
-            unregisterReceiver(tickReceiver)
-        } catch (e: Exception) {
-            // al afgemeld
-        }
-        super.onDestroy()
-    }
-}
-
-// Houdt bij of het minimalistische scherm zichtbaar is
-object AppState {
-    @Volatile
-    var homeVisible = false
 }
