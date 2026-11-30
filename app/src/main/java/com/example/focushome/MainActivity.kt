@@ -4,12 +4,14 @@ import android.app.Activity
 import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -45,7 +47,55 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        // Eerste keer: eerst de keuze van het standaard startscherm, daarna de toegankelijkheidsinstellingen
+        when (Prefs.getSetupStage(this)) {
+            0 -> {
+                Prefs.setSetupStage(this, 1)
+                openSafely(Intent(Settings.ACTION_HOME_SETTINGS))
+            }
+            1 -> {
+                Prefs.setSetupStage(this, 2)
+                if (!accessibilityOn()) openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            }
+        }
         setContentView(buildUi())
+    }
+
+    private fun openSafely(i: Intent) {
+        try {
+            startActivity(i)
+        } catch (e: Exception) {
+            // scherm niet beschikbaar op dit toestel
+        }
+    }
+
+    private fun isDefaultHome(): Boolean {
+        val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        val ri = packageManager.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY)
+        return ri?.activityInfo?.packageName == packageName
+    }
+
+    private fun batteryOk(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
+
+    private fun checkRow(text: String, ok: Boolean, btn: String, action: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val tv = TextView(this)
+        tv.text = (if (ok) "✓ " else "✗ ") + text
+        tv.textSize = 14f
+        tv.setTextColor(if (ok) Color.rgb(102, 187, 106) else Color.rgb(255, 138, 128))
+        row.addView(tv, LinearLayout.LayoutParams(0, -2, 1f))
+        if (!ok) {
+            val b = Button(this)
+            b.text = btn
+            b.isAllCaps = false
+            b.setOnClickListener { action() }
+            row.addView(b)
+        }
+        return row
     }
 
     private fun t(nl: String, en: String) = Prefs.tr(this, nl, en)
@@ -151,12 +201,37 @@ class MainActivity : Activity() {
             }
         })
 
-        // 1. Standaard startscherm
-        col.addView(label(t("1. Maak deze app je standaard startscherm", "1. Make this app your default home screen"), 16f, true))
-        col.addView(Button(this).apply {
-            text = t("Open instellingen", "Open settings")
-            setOnClickListener { startActivity(Intent(Settings.ACTION_HOME_SETTINGS)) }
-        })
+        // 1. Instellen: controlelijst
+        col.addView(label(t("1. Instellen", "1. Setup"), 16f, true))
+        val accOk = accessibilityOn()
+        col.addView(checkRow(
+            t("Focus Home is je standaard startscherm", "Focus Home is your default home screen"),
+            isDefaultHome(), t("Instellen", "Set up")
+        ) { openSafely(Intent(Settings.ACTION_HOME_SETTINGS)) })
+        col.addView(checkRow(
+            t("Toegankelijkheidsservice aan (voor recents, ontgrendelen en automatisch wisselen)", "Accessibility service on (for recents, unlock and automatic switching)"),
+            accOk, t("Aanzetten", "Turn on")
+        ) { openSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
+        if (!accOk) {
+            col.addView(hint(t(
+                "Staat de schakelaar grijs of krijg je 'Beperkte instelling'? Open de app-info, tik rechtsboven op de drie puntjes en kies Beperkte instellingen toestaan. Die optie verschijnt pas nadat je de schakelaar een keer hebt geprobeerd. Zie je hem niet? Dan is de app waarschijnlijk via een bestandsbeheerder of browser geïnstalleerd. Installeer hem dan opnieuw met een installer-app zoals Obtainium of SAI.",
+                "Is the switch grayed out or do you get 'Restricted setting'? Open the app info, tap the three dots at the top right and choose Allow restricted settings. That option only appears after you've tried the switch once. Don't see it? Then the app was probably installed from a file manager or browser. Reinstall it with an installer app such as Obtainium or SAI."
+            )))
+            col.addView(Button(this).apply {
+                text = t("Open app-info van Focus Home", "Open Focus Home app info")
+                isAllCaps = false
+                setOnClickListener {
+                    openSafely(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                            .setData(Uri.fromParts("package", packageName, null))
+                    )
+                }
+            })
+        }
+        col.addView(checkRow(
+            t("Batterij van Focus Home op Onbeperkt", "Focus Home battery set to Unrestricted"),
+            batteryOk(), t("Openen", "Open")
+        ) { openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) })
 
         // 2. Normale launcher
         col.addView(label(
@@ -194,23 +269,23 @@ class MainActivity : Activity() {
             Prefs.setMinLauncher(this, if (pos == 0) null else launchers[pos - 1].activityInfo.packageName)
         })
 
-        // 3. Trigger
+        // 3. Wanneer
         col.addView(label(
-            t("3. Trigger: wanneer verschijnt het minimalistische scherm?", "3. Trigger: when does the minimalist screen appear?"),
+            t("3. Wanneer verschijnt het minimalistische scherm?", "3. When does the minimalist screen appear?"),
             16f, true
         ))
         col.addView(spinner(Prefs.modeNames(this), Prefs.getMode(this)) { pos -> Prefs.setMode(this, pos) })
         col.addView(hint(t(
-            "Schema: tijdens de tijden hieronder. Aan de lader: zolang hij oplaadt. Dubbel Home: één keer Home = normaal, twee keer snel = minimalistisch en weer terug. Automatisering: stuur een broadcast vanuit MacroDroid of Tasker.",
-            "Schedule: during the times below. While charging: as long as it charges. Double Home: one press = normal, two quick presses = minimalist and back again. Automation: send a broadcast from MacroDroid or Tasker."
-        )))
-        col.addView(hint(t(
-            "Broadcast-acties (pakket com.example.focushome): com.example.focushome.ACTIVATE, .DEACTIVATE of .TOGGLE",
-            "Broadcast actions (package com.example.focushome): com.example.focushome.ACTIVATE, .DEACTIVATE or .TOGGLE"
+            "Schema: tijdens de tijden en dagen bij stap 4. Aan de lader: zolang hij oplaadt. Dubbel Home: één keer Home = normaal, twee keer snel = minimalistisch en weer terug.",
+            "Schedule: during the times and days in step 4. While charging: as long as it charges. Double Home: one press = normal, two quick presses = minimalist and back again."
         )))
 
-        // 3b. Waar activeer je het mee?
-        col.addView(label(t("3b. Waar activeer je het mee?", "3b. What activates it?"), 16f, true))
+        // 3b. Hoe
+        col.addView(label(t("3b. Waarmee wordt het geactiveerd?", "3b. What activates it?"), 16f, true))
+        col.addView(hint(t(
+            "Stap 3 bepaalt wanneer, deze vinkjes bepalen hoe. Je mag er meerdere aanzetten.",
+            "Step 3 decides when, these boxes decide how. You can turn on several."
+        )))
         col.addView(check(t("Home-knop", "Home button"), Prefs.getTrigHome(this)) {
             Prefs.setTrigHome(this, it)
         })
@@ -227,42 +302,19 @@ class MainActivity : Activity() {
             Prefs.setTrigUnlock(this, it)
         })
         col.addView(check(
-            t("Startscherm automatisch wisselen op het ingestelde tijdstip", "Switch the home screen automatically at the scheduled time"),
+            t("Automatisch op het begintijdstip van het schema", "Automatically at the start time of the schedule"),
             Prefs.getTrigTime(this)
         ) {
             Prefs.setTrigTime(this, it)
         })
         col.addView(hint(t(
-            "Alleen bij de schema-trigger. Staat je scherm aan en sta je op je gewone startscherm als het schema begint, dan wisselt het vanzelf naar het minimalistische scherm. Zit je in een app, dan word je er niet uit gehaald: de wissel gebeurt zodra je naar Home gaat. Op het eindtijdstip ga je terug naar je normale launcher als je dan op het minimalistische scherm staat.",
-            "Only with the schedule trigger. If your screen is on and you're on your normal home screen when the schedule starts, it switches to the minimalist screen by itself. If you're in an app you are not pulled out: the switch happens as soon as you go Home. At the end time you go back to your normal launcher if you're on the minimalist screen then."
+            "Automatisch: staat je scherm aan en sta je op je gewone startscherm als het schema begint, dan wisselt het vanzelf. Zit je in een app, dan word je er niet uit gehaald: de wissel gebeurt zodra je naar Home gaat. Op het eindtijdstip ga je terug naar je normale launcher als je dan op het minimalistische scherm staat. Werkt alleen bij de schema-keuze in stap 3.",
+            "Automatic: if your screen is on and you're on your normal home screen when the schedule starts, it switches by itself. If you're in an app you are not pulled out: the switch happens as soon as you go Home. At the end time you go back to your normal launcher if you're on the minimalist screen then. Only works with the schedule choice in step 3."
         )))
         col.addView(hint(t(
-            "De laatste drie werken via een toegankelijkheidsservice van Focus Home. Die leest niets mee: hij merkt alleen welk venster opent en wanneer je ontgrendelt. Ze gelden alleen als de trigger hierboven het minimalistische scherm zou tonen.",
-            "The last three work through a Focus Home accessibility service. It reads nothing: it only notices which window opens and when you unlock. They only apply when the trigger above would show the minimalist screen."
+            "Recents, ontgrendelen en automatisch werken via de toegankelijkheidsservice (stap 1). Die leest niets mee: hij merkt alleen welk venster opent en wanneer je ontgrendelt. Zonder die service werkt alleen de Home-knop.",
+            "Recents, unlock and automatic work through the accessibility service (step 1). It reads nothing: it only notices which window opens and when you unlock. Without that service only the Home button works."
         )))
-        col.addView(hint(
-            t("Toegankelijkheidsservice: ", "Accessibility service: ") +
-                if (accessibilityOn()) t("AAN", "ON") else t("UIT", "OFF")
-        ))
-        col.addView(Button(this).apply {
-            text = t("Open toegankelijkheidsinstellingen", "Open accessibility settings")
-            isAllCaps = false
-            setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        })
-        col.addView(hint(t(
-            "Staat de schakelaar grijs? Open dan de app-info van Focus Home, tik rechtsboven op de drie puntjes en kies Beperkte instellingen toestaan. Daarna kun je de service aanzetten.",
-            "Is the switch grayed out? Open Focus Home's app info, tap the three dots at the top right and choose Allow restricted settings. Then you can turn the service on."
-        )))
-        col.addView(Button(this).apply {
-            text = t("Open app-info van Focus Home", "Open Focus Home app info")
-            isAllCaps = false
-            setOnClickListener {
-                startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
-                        .setData(Uri.fromParts("package", packageName, null))
-                )
-            }
-        })
         if (Prefs.getTrigRecents(this)) {
             val ev = Prefs.getEvents(this)
             col.addView(hint(t(
