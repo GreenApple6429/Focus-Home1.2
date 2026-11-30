@@ -28,7 +28,6 @@ object Prefs {
     const val MODE_ALWAYS_OFF = 2
     const val MODE_CHARGING = 3
     const val MODE_DOUBLE_HOME = 4
-    const val MODE_AUTOMATION = 5
     const val CUSTOM_FONT_NAME = "Eigen lettertype (importeren)"
     const val CLOCK_RING = 5
     const val CLOCK_CUSTOM = 6
@@ -263,9 +262,6 @@ object Prefs {
     }
     fun setMode(c: Context, m: Int) = sp(c).edit().putInt("mode", m).apply()
 
-    fun getForced(c: Context): Boolean = sp(c).getBoolean("forced", false)
-    fun setForced(c: Context, v: Boolean) = sp(c).edit().putBoolean("forced", v).apply()
-
     fun getLastHome(c: Context): Long = sp(c).getLong("lastHome", 0L)
     fun setLastHome(c: Context, v: Long) = sp(c).edit().putLong("lastHome", v).apply()
 
@@ -306,25 +302,6 @@ object Prefs {
 
     fun getClockScale(c: Context): Int = sp(c).getInt("clockScale", 100)
     fun setClockScale(c: Context, v: Int) = sp(c).edit().putInt("clockScale", v).apply()
-
-    // Waar activeer je het mee?
-    fun getTrigHome(c: Context): Boolean = sp(c).getBoolean("trigHome", true)
-    fun setTrigHome(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigHome", v).apply()
-    fun getTrigRecents(c: Context): Boolean = sp(c).getBoolean("trigRecents", false)
-    fun setTrigRecents(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigRecents", v).apply()
-    fun getTrigUnlock(c: Context): Boolean = sp(c).getBoolean("trigUnlock", false)
-    fun setTrigUnlock(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigUnlock", v).apply()
-    fun getTrigTime(c: Context): Boolean = sp(c).getBoolean("trigTime", false)
-    fun setTrigTime(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigTime", v).apply()
-    fun getPendingAt(c: Context): Long = sp(c).getLong("pendingAt", 0L)
-    fun setPendingAt(c: Context, v: Long) = sp(c).edit().putLong("pendingAt", v).apply()
-
-    fun getEvents(c: Context): String = sp(c).getString("events", "") ?: ""
-    fun pushEvent(c: Context, line: String) {
-        val old = getEvents(c).split("\n").filter { it.isNotBlank() }
-        val n = (listOf(line) + old).take(6)
-        sp(c).edit().putString("events", n.joinToString("\n")).apply()
-    }
 
     // Eigen klokstijl
     fun getCFormat(c: Context): String = sp(c).getString("cFormat", "HH:mm") ?: "HH:mm"
@@ -396,7 +373,6 @@ object Prefs {
             MODE_ALWAYS_MINIMAL -> return true
             MODE_ALWAYS_OFF -> return false
             MODE_CHARGING -> return isCharging(c)
-            MODE_AUTOMATION -> return getForced(c)
             MODE_DOUBLE_HOME -> return false
         }
         val cal = Calendar.getInstance()
@@ -411,7 +387,6 @@ object Prefs {
         when (getMode(c)) {
             MODE_ALWAYS_MINIMAL -> return tr(c, "Focusmodus aan", "Focus mode on")
             MODE_CHARGING -> return tr(c, "Aan de lader", "Charging")
-            MODE_AUTOMATION -> return tr(c, "Focus actief", "Focus active")
             MODE_DOUBLE_HOME -> return tr(c, "Dubbel op Home om terug te gaan", "Double-press Home to go back")
         }
         return ""
