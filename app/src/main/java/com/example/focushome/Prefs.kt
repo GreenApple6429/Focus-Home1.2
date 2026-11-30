@@ -37,6 +37,13 @@ object Prefs {
 
     // ---------- Taal ----------
 
+    fun getFirstRunDone(c: Context): Boolean = sp(c).getBoolean("firstRunDone", false)
+    fun setFirstRunDone(c: Context, v: Boolean) = sp(c).edit().putBoolean("firstRunDone", v).apply()
+
+    // 0 = nog niets gedaan, 1 = startscherm-keuze getoond, 2 = klaar
+    fun getSetupStage(c: Context): Int = sp(c).getInt("setupStage", 0)
+    fun setSetupStage(c: Context, v: Int) = sp(c).edit().putInt("setupStage", v).apply()
+
     fun getLang(c: Context): Int = sp(c).getInt("lang", 0)
     fun setLang(c: Context, v: Int) = sp(c).edit().putInt("lang", v).apply()
 
@@ -51,12 +58,11 @@ object Prefs {
     }
 
     fun modeNames(c: Context) = listOf(
-        tr(c, "Schema: school- en slaaptijd (Home-knop)", "Schedule: school and sleep time (Home button)"),
-        tr(c, "Altijd minimalistisch (Home-knop)", "Always minimalist (Home button)"),
+        tr(c, "Schema: school- en slaaptijd", "Schedule: school and sleep time"),
+        tr(c, "Altijd minimalistisch", "Always minimalist"),
         tr(c, "Altijd uit (normale launcher)", "Always off (normal launcher)"),
-        tr(c, "Aan de lader (Home-knop)", "While charging (Home button)"),
-        tr(c, "Dubbel op de Home-knop drukken", "Double-press the Home button"),
-        tr(c, "Automatisering (MacroDroid/Tasker)", "Automation (MacroDroid/Tasker)")
+        tr(c, "Aan de lader", "While charging"),
+        tr(c, "Dubbel op de Home-knop drukken", "Double-press the Home button")
     )
 
     fun clockNames(c: Context) = listOf(
@@ -251,7 +257,10 @@ object Prefs {
         sp(c).getInt(key, if (key == "schoolDays") 62 else 127)
     fun setDays(c: Context, key: String, v: Int) = sp(c).edit().putInt(key, v).apply()
 
-    fun getMode(c: Context): Int = sp(c).getInt("mode", MODE_AUTO)
+    fun getMode(c: Context): Int {
+        val m = sp(c).getInt("mode", MODE_AUTO)
+        return if (m > MODE_DOUBLE_HOME || m < 0) MODE_AUTO else m
+    }
     fun setMode(c: Context, m: Int) = sp(c).edit().putInt("mode", m).apply()
 
     fun getForced(c: Context): Boolean = sp(c).getBoolean("forced", false)
@@ -405,13 +414,6 @@ object Prefs {
             MODE_AUTOMATION -> return tr(c, "Focus actief", "Focus active")
             MODE_DOUBLE_HOME -> return tr(c, "Dubbel op Home om terug te gaan", "Double-press Home to go back")
         }
-        val cal = Calendar.getInstance()
-        val now = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val dow = cal.get(Calendar.DAY_OF_WEEK)
-        if (windowActive(c, "schoolStart", "schoolEnd", "schoolDays", now, dow))
-            return tr(c, "Schooltijd · tot ", "School time · until ") + fmt(getTime(c, "schoolEnd"))
-        if (windowActive(c, "sleepStart", "sleepEnd", "sleepDays", now, dow))
-            return tr(c, "Slaaptijd · tot ", "Sleep time · until ") + fmt(getTime(c, "sleepEnd"))
         return ""
     }
 
@@ -609,10 +611,6 @@ object UiKit {
             setPadding(dp(c, 24), dp(c, 24), dp(c, 24), dp(c, 16))
         }
         content.addView(clockHeader(c, rf), LinearLayout.LayoutParams(-1, -2))
-        content.addView(
-            statusView(c, rf, Prefs.tr(c, "Schooltijd · tot 15:30", "School time · until 15:30")),
-            LinearLayout.LayoutParams(-2, -2)
-        )
         val allowed = Prefs.getAllowed(c)
         var names = AppCache.get(c, true).filter { it.pkg in allowed }.take(3).map { it.label }
         if (names.isEmpty()) names = listOf("WhatsApp", "Spotify", "Camera")
