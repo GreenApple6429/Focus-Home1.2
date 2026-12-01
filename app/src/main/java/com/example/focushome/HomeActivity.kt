@@ -1,6 +1,11 @@
 package com.example.focushome
 
 import android.app.Activity
+import android.app.AlertDialog
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -10,10 +15,14 @@ import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RectF
 import android.net.Uri
 import android.os.BatteryManager
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Bundle
+import android.os.IBinder
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -68,6 +77,7 @@ class HomeActivity : Activity() {
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         container = SwipeContainer(this)
         setContentView(container)
+        if (Prefs.getTrigPower(this)) startFocusService(this)
         route()
     }
 
@@ -83,11 +93,30 @@ class HomeActivity : Activity() {
             needsRefresh = false
             if (current != null && !inDrawer) showMinimal(false)
         }
+        checkEnd()
+        container.removeCallbacks(tickRunnable)
+        container.postDelayed(tickRunnable, 20000)
     }
 
     override fun onPause() {
+        container.removeCallbacks(tickRunnable)
         abortDrag()
         super.onPause()
+    }
+
+    private val tickRunnable = object : Runnable {
+        override fun run() {
+            checkEnd()
+            container.postDelayed(this, 20000)
+        }
+    }
+
+    // Is het schema voorbij terwijl je op het minimalistische scherm staat? Dan ga je vanzelf terug.
+    private fun checkEnd() {
+        if (current == null || dragMode != 0 || animating || isFinishing) return
+        val mode = Prefs.getMode(this)
+        if (mode == Prefs.MODE_DOUBLE_HOME || mode == Prefs.MODE_ALWAYS_MINIMAL) return
+        if (!Prefs.isMinimalNow(this)) goReal()
     }
 
     override fun onDestroy() {
@@ -128,6 +157,7 @@ class HomeActivity : Activity() {
     }
 
     private fun goReal() {
+        Dnd.restore(this)
         if (!launchLauncher(Prefs.getRealLauncher(this))) openSettings()
         finish()
         overridePendingTransition(0, 0)
@@ -135,11 +165,46 @@ class HomeActivity : Activity() {
 
     private fun goMinimal() {
         val m = Prefs.getMinLauncher(this)
+        if (m != null) Dnd.turnOn(this)
         if (m != null && launchLauncher(m)) {
             finish()
             overridePendingTransition(0, 0)
         } else {
             showMinimal()
+        }
+    }
+
+    // Altijd bereikbaar, ook als de app-lijst bij het vegen is uitgezet
+    private fun showEscapeMenu() {
+        val items = arrayOf(
+            Prefs.tr(this, "Instellingen", "Settings"),
+            Prefs.tr(this, "Alle apps", "All apps"),
+            Prefs.tr(this, "Normale launcher", "Normal launcher")
+        )
+        AlertDialog.Builder(this)
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> openSettings()
+                    1 -> openDrawerNow()
+                    else -> goReal()
+                }
+            }
+            .show()
+    }
+
+    private fun openDrawerNow() {
+        if (inDrawer || animating) return
+        val b = buildDrawer()
+        prebuilt?.let { container.removeView(it.first) }
+        prebuilt = null
+        swap(b.first, 1)
+        inDrawer = true
+        if (Prefs.getAutoKeyboard(this)) {
+            b.second.postDelayed({
+                b.second.requestFocus()
+                val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+                imm.showSoftInput(b.second, 0)
+            }, 360)
         }
     }
 
@@ -279,6 +344,7 @@ class HomeActivity : Activity() {
     }
 
     private fun showMinimal(animate: Boolean = true) {
+        Dnd.turnOn(this)
         hideKeyboard()
         val wasDrawer = inDrawer
         abortDrag()
@@ -609,27 +675,40 @@ class HomeActivity : Activity() {
         return f
     }
 
-    private fun shortcutView(side: Int): View? {
-        val pkg = Prefs.getShortcutApp(this, side) ?: return null
-        if (packageManager.getLaunchIntentForPackage(pkg) == null) return null
-        val iv = ImageView(this)
-        iv.setPadding(dp(12), dp(12), dp(12), dp(12))
-        when (Prefs.getShortcutIcon(this, side)) {
-            0 -> {
-                iv.setImageDrawable(this.getDrawable(android.R.drawable.ic_menu_call))
-                iv.setColorFilter(Color.WHITE)
+    private fun launchShortcut(pkg: String) {
+        if (pkg == "camera") {
+            try {
+                startActivity(
+                    Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+                overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
+            } catch (e: Exception) {
+                // geen camera-app gevonden
             }
-            1 -> {
-                iv.setImageDrawable(this.getDrawable(android.R.drawable.ic_menu_camera))
-                iv.setColorFilter(Color.WHITE)
-            }
-            else -> {
-                iv.setImageDrawable(packageManager.getApplicationIcon(pkg))
-                iv.setColorFilter(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }))
+        } else {
+            launchApp(pkg)
+        }
+    }
+
+    private fun shortcutView(): View? {
+        val pkg = Prefs.getShortcutApp(this) ?: return null
+        val isCamera = pkg == "camera"
+        if (!isCamera && packageManager.getLaunchIntentForPackage(pkg) == null) return null
+        val box = FrameLayout(this)
+        val glyph = isCamera || Prefs.getShortcutIcon(this) == 0
+        val inner: View = if (glyph) {
+            GlyphView(this)
+        } else {
+            ImageView(this).apply {
+                setPadding(dp(14), dp(14), dp(14), dp(14))
+                setImageDrawable(packageManager.getApplicationIcon(pkg))
+                setColorFilter(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }))
             }
         }
-        tappable(iv, { launchApp(pkg) }, { openAppInfo(pkg) })
-        return iv
+        box.addView(inner, lp())
+        tappable(box, { launchShortcut(pkg) }, { if (!isCamera) openAppInfo(pkg) })
+        return box
     }
 
     private fun buildHome(): View {
@@ -641,7 +720,7 @@ class HomeActivity : Activity() {
 
         val header = UiKit.clockHeader(this, rf)
         header.setOnLongClickListener {
-            openSettings()
+            showEscapeMenu()
             true
         }
         val status = Prefs.statusLabel(this)
@@ -661,8 +740,8 @@ class HomeActivity : Activity() {
             list.addView(TextView(this).apply {
                 text = Prefs.tr(
                     this@HomeActivity,
-                    "Houd de klok of datum ingedrukt om apps te kiezen",
-                    "Long-press the clock or date to choose apps"
+                    "Houd de klok of datum ingedrukt voor het menu",
+                    "Long-press the clock or date for the menu"
                 )
                 Prefs.style(rf, this)
                 textSize = 16f
@@ -678,16 +757,14 @@ class HomeActivity : Activity() {
             isVerticalScrollBarEnabled = false
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
-        val left = shortcutView(0)
-        val right = shortcutView(1)
-        if (left != null || right != null) {
+        val shortcut = shortcutView()
+        if (shortcut != null) {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 setPadding(0, dp(8), 0, 0)
             }
-            if (left != null) row.addView(left, LinearLayout.LayoutParams(dp(56), dp(56)))
             row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            if (right != null) row.addView(right, LinearLayout.LayoutParams(dp(56), dp(56)))
+            row.addView(shortcut, LinearLayout.LayoutParams(dp(64), dp(64)))
             content.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
 
@@ -704,7 +781,10 @@ class HomeActivity : Activity() {
         val size = Prefs.getDrawerText(this).toFloat()
         val all = AppCache.get(this, true)
 
-        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, dp(52), 0)
+        }
         val scroll = ScrollView(this).apply {
             addView(list)
             isVerticalScrollBarEnabled = false
@@ -940,5 +1020,100 @@ class ClockRingView(ctx: Context) : View(ctx) {
         rect.set(pad, pad, width - pad, height - pad)
         canvas.drawArc(rect, 0f, 360f, false, track)
         canvas.drawArc(rect, -90f, 360f * fraction, false, arc)
+    }
+}
+
+// ---------- Camera-icoon (wit, met gat voor de lens) ----------
+
+class GlyphView(ctx: Context) : View(ctx) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+
+    override fun onDraw(canvas: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val s = Math.min(w, h) * 0.6f
+        val cx = w / 2f
+        val cy = h / 2f
+        val bodyW = s
+        val bodyH = s * 0.72f
+        val left = cx - bodyW / 2f
+        val top = cy - bodyH / 2f + s * 0.06f
+        val path = Path()
+        path.fillType = Path.FillType.EVEN_ODD
+        path.addRoundRect(RectF(left, top, left + bodyW, top + bodyH), s * 0.14f, s * 0.14f, Path.Direction.CW)
+        path.addCircle(cx, top + bodyH / 2f, bodyH * 0.28f, Path.Direction.CW)
+        canvas.drawPath(path, paint)
+        val bump = RectF(cx - bodyW * 0.22f, top - s * 0.12f, cx + bodyW * 0.22f, top + s * 0.02f)
+        canvas.drawRoundRect(bump, s * 0.05f, s * 0.05f, paint)
+    }
+}
+
+// ---------- Aan-knop: kleine service die merkt dat het scherm aangaat ----------
+
+fun startFocusService(c: Context) {
+    try {
+        c.startForegroundService(Intent(c, FocusService::class.java))
+    } catch (e: Exception) {
+        // starten niet toegestaan op dit moment
+    }
+}
+
+class FocusService : Service() {
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            if (i.action != Intent.ACTION_SCREEN_ON) return
+            if (!Prefs.getTrigPower(c)) return
+            if (Prefs.getMode(c) == Prefs.MODE_DOUBLE_HOME) return
+            if (!Prefs.isMinimalNow(c)) return
+            try {
+                c.startActivity(Intent(c, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (e: Exception) {
+                // zonder Weergeven over andere apps staat Android dit niet toe
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(NotificationChannel("focus", "Focus Home", NotificationManager.IMPORTANCE_MIN))
+        val n = Notification.Builder(this, "focus")
+            .setContentTitle("Focus Home")
+            .setContentText(Prefs.tr(this, "Let op de aan-knop", "Watching the power button"))
+            .setSmallIcon(android.R.drawable.ic_lock_idle_lock)
+            .build()
+        if (Build.VERSION.SDK_INT >= 34) {
+            startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        } else {
+            startForeground(1, n)
+        }
+        registerReceiver(receiver, IntentFilter(Intent.ACTION_SCREEN_ON))
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!Prefs.getTrigPower(this)) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        try {
+            unregisterReceiver(receiver)
+        } catch (e: Exception) {
+            // al afgemeld
+        }
+        super.onDestroy()
+    }
+}
+
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == Intent.ACTION_BOOT_COMPLETED && Prefs.getTrigPower(context)) {
+            startFocusService(context)
+        }
     }
 }
