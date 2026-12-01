@@ -1,5 +1,6 @@
 package com.example.focushome
 
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -71,8 +72,16 @@ object Prefs {
         tr(c, "12-uurs met am/pm", "12-hour with am/pm"),
         tr(c, "Geen klok", "No clock"),
         tr(c, "Gecentreerd met accu-ring", "Centered with battery ring"),
-        tr(c, "Eigen klokstijl", "Custom clock style")
+        tr(c, "Eigen klokstijl", "Custom clock style"),
+        tr(c, "Extra minimalistisch (alleen een kleine tijd)", "Extra minimalist (just a small time)"),
+        tr(c, "Modern (datum boven de tijd)", "Modern (date above the time)"),
+        tr(c, "Gestapeld groot, gecentreerd", "Large stacked, centered"),
+        tr(c, "Compact, rechts uitgelijnd", "Compact, right-aligned"),
+        tr(c, "Als zin (Het is 22:13)", "As a sentence (It is 22:13)")
     )
+
+    // Volgorde in het keuzemenu (de eigen klokstijl staat onderaan)
+    val clockOrder = listOf(0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 6)
 
     private val colorHex = listOf(
         "#FFFFFF", "#BBBBBB", "#FF5252", "#FFA726", "#FFEE58",
@@ -288,7 +297,7 @@ object Prefs {
 
     // ---------- Uiterlijk ----------
 
-    fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, 6)
+    fun getClock(c: Context): Int = sp(c).getInt("clock", 0).coerceIn(0, 11)
     fun setClock(c: Context, i: Int) = sp(c).edit().putInt("clock", i).apply()
 
     fun getDim(c: Context): Int = sp(c).getInt("dim", 40)
@@ -335,14 +344,27 @@ object Prefs {
     fun getSwipeRightApp(c: Context): String? = sp(c).getString("swipeRightApp", null)
     fun setSwipeRightApp(c: Context, pkg: String?) = sp(c).edit().putString("swipeRightApp", pkg).apply()
 
-    // Snelkoppelingen onderaan (0 = links, 1 = rechts)
-    fun getShortcutApp(c: Context, side: Int): String? = sp(c).getString("shortcutApp$side", null)
-    fun setShortcutApp(c: Context, side: Int, pkg: String?) =
-        sp(c).edit().putString("shortcutApp$side", pkg).apply()
+    // Snelkoppeling rechtsonder ("camera" = de standaard camera-app)
+    fun getShortcutApp(c: Context): String? = sp(c).getString("scApp", null)
+    fun setShortcutApp(c: Context, pkg: String?) = sp(c).edit().putString("scApp", pkg).apply()
+    fun getShortcutIcon(c: Context): Int = sp(c).getInt("scIcon", 0)
+    fun setShortcutIcon(c: Context, v: Int) = sp(c).edit().putInt("scIcon", v).apply()
 
-    fun getShortcutIcon(c: Context, side: Int): Int = sp(c).getInt("shortcutIcon$side", side)
-    fun setShortcutIcon(c: Context, side: Int, v: Int) =
-        sp(c).edit().putInt("shortcutIcon$side", v).apply()
+    // Niet storen
+    fun getDndOn(c: Context): Boolean = sp(c).getBoolean("dndOn", false)
+    fun setDndOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("dndOn", v).apply()
+    fun getDndLevel(c: Context): Int = sp(c).getInt("dndLevel", 0)
+    fun setDndLevel(c: Context, v: Int) = sp(c).edit().putInt("dndLevel", v).apply()
+    fun getDndActive(c: Context): Boolean = sp(c).getBoolean("dndActive", false)
+    fun setDndActive(c: Context, v: Boolean) = sp(c).edit().putBoolean("dndActive", v).apply()
+    fun getDndPrev(c: Context): Int = sp(c).getInt("dndPrev", 1)
+    fun setDndPrev(c: Context, v: Int) = sp(c).edit().putInt("dndPrev", v).apply()
+    fun getDndSet(c: Context): Int = sp(c).getInt("dndSet", 0)
+    fun setDndSet(c: Context, v: Int) = sp(c).edit().putInt("dndSet", v).apply()
+
+    // Aan-knop
+    fun getTrigPower(c: Context): Boolean = sp(c).getBoolean("trigPower", false)
+    fun setTrigPower(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigPower", v).apply()
 
     fun getAllowed(c: Context): Set<String> =
         HashSet(sp(c).getStringSet("allowed", emptySet()) ?: emptySet())
@@ -491,6 +513,8 @@ object UiKit {
             2 -> Gravity.END
             else -> Gravity.START
         }
+        9 -> Gravity.CENTER_HORIZONTAL
+        10 -> Gravity.END
         else -> Gravity.START
     }
 
@@ -531,6 +555,24 @@ object UiKit {
                 val rd = dp(c, (250 * k).toInt().coerceIn(150, 400))
                 h.addView(box, LinearLayout.LayoutParams(rd, rd))
             }
+            7 -> add(clockText(c, rf, "HH:mm", 22f * k, white))
+            8 -> {
+                val d = dateText(c, rf, date, 12f, Color.LTGRAY)
+                d.isAllCaps = true
+                d.letterSpacing = 0.3f
+                add(d)
+                add(clockText(c, rf, "HH:mm", 64f * k, white))
+            }
+            9 -> {
+                add(clockText(c, rf, "HH", 96f * k, white))
+                add(clockText(c, rf, "mm", 96f * k, white))
+                add(dateText(c, rf, date, 14f, Color.LTGRAY))
+            }
+            10 -> {
+                add(clockText(c, rf, "HH:mm", 36f * k, white))
+                add(dateText(c, rf, date, 13f, Color.LTGRAY))
+            }
+            11 -> add(clockText(c, rf, "'" + Prefs.tr(c, "Het is", "It is") + "' HH:mm", 30f * k, white))
             else -> {
                 val size = Prefs.getCSize(c).toFloat()
                 val color = Prefs.colorOf(Prefs.getCColor(c))
@@ -605,5 +647,41 @@ object UiKit {
         content.addView(list, LinearLayout.LayoutParams(-1, -2))
         frame.addView(content, FrameLayout.LayoutParams(-1, -2))
         return frame
+    }
+}
+
+// ---------- Niet storen: aan zolang het minimalistische scherm actief is ----------
+
+object Dnd {
+    private fun nm(c: Context) = c.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    fun granted(c: Context): Boolean = nm(c).isNotificationPolicyAccessGranted
+
+    private fun levelFilter(i: Int): Int = when (i) {
+        1 -> NotificationManager.INTERRUPTION_FILTER_ALARMS
+        2 -> NotificationManager.INTERRUPTION_FILTER_NONE
+        else -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
+    }
+
+    fun turnOn(c: Context) {
+        if (!Prefs.getDndOn(c) || Prefs.getDndActive(c) || !granted(c)) return
+        val n = nm(c)
+        val target = levelFilter(Prefs.getDndLevel(c))
+        Prefs.setDndPrev(c, n.currentInterruptionFilter)
+        Prefs.setDndSet(c, target)
+        n.setInterruptionFilter(target)
+        Prefs.setDndActive(c, true)
+    }
+
+    // Zet alleen terug als jij het in de tussentijd niet zelf hebt veranderd
+    fun restore(c: Context) {
+        if (!Prefs.getDndActive(c)) return
+        Prefs.setDndActive(c, false)
+        if (!granted(c)) return
+        val n = nm(c)
+        if (n.currentInterruptionFilter == Prefs.getDndSet(c)) {
+            val prev = Prefs.getDndPrev(c)
+            n.setInterruptionFilter(if (prev <= 0) NotificationManager.INTERRUPTION_FILTER_ALL else prev)
+        }
     }
 }
