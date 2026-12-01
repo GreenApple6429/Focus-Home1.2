@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -61,6 +62,9 @@ class MainActivity : Activity() {
             // scherm niet beschikbaar op dit toestel
         }
     }
+
+    private fun batteryOk(): Boolean =
+        (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
 
     private fun isDefaultHome(): Boolean {
         val i = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -191,6 +195,24 @@ class MainActivity : Activity() {
             t("Focus Home is je standaard startscherm", "Focus Home is your default home screen"),
             isDefaultHome(), t("Instellen", "Set up")
         ) { openSafely(Intent(Settings.ACTION_HOME_SETTINGS)) })
+        if (Prefs.getDndOn(this)) {
+            col.addView(checkRow(
+                t("Toegang tot Niet storen", "Do Not Disturb access"),
+                Dnd.granted(this), t("Toestaan", "Allow")
+            ) { openSafely(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) })
+        }
+        if (Prefs.getTrigPower(this)) {
+            col.addView(checkRow(
+                t("Weergeven over andere apps", "Display over other apps"),
+                Settings.canDrawOverlays(this), t("Toestaan", "Allow")
+            ) {
+                openSafely(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            })
+            col.addView(checkRow(
+                t("Batterij van Focus Home op Onbeperkt", "Focus Home battery set to Unrestricted"),
+                batteryOk(), t("Openen", "Open")
+            ) { openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) })
+        }
 
         // 2. Normale launcher
         col.addView(label(
@@ -263,10 +285,16 @@ class MainActivity : Activity() {
         col.addView(holder, LinearLayout.LayoutParams(-1, -2))
 
         col.addView(hint(t("Klokstijl", "Clock style")))
-        col.addView(spinner(Prefs.clockNames(this), Prefs.getClock(this)) { pos ->
+        val clockNames = Prefs.clockNames(this)
+        val clockOrder = Prefs.clockOrder
+        col.addView(spinner(
+            clockOrder.map { clockNames[it] },
+            clockOrder.indexOf(Prefs.getClock(this)).coerceAtLeast(0)
+        ) { pos ->
+            val id = clockOrder[pos]
             val old = Prefs.getClock(this)
-            Prefs.setClock(this, pos)
-            if ((old == Prefs.CLOCK_CUSTOM) != (pos == Prefs.CLOCK_CUSTOM)) {
+            Prefs.setClock(this, id)
+            if ((old == Prefs.CLOCK_CUSTOM) != (id == Prefs.CLOCK_CUSTOM)) {
                 setContentView(buildUi())
             } else {
                 refreshPreview()
@@ -393,6 +421,10 @@ class MainActivity : Activity() {
         col.addView(check(t("Veeg naar links opent de lijst met alle apps", "Swipe left opens the list of all apps"), Prefs.getAllowAll(this)) {
             Prefs.setAllowAll(this, it)
         })
+        col.addView(hint(t(
+            "Staat dit uit? Je komt dan altijd nog bij alle apps en je normale launcher via het menu dat opent als je de klok of datum lang indrukt.",
+            "Turned off? You can still reach all apps and your normal launcher through the menu that opens when you long-press the clock or date."
+        )))
         col.addView(check(t("Toetsenbord automatisch openen in die lijst", "Open the keyboard automatically in that list"), Prefs.getAutoKeyboard(this)) {
             Prefs.setAutoKeyboard(this, it)
         })
@@ -413,27 +445,66 @@ class MainActivity : Activity() {
             "Long-pressing an app on the minimalist screen opens its app info menu."
         )))
 
-        // 7. Snelkoppelingen onderaan
-        col.addView(label(t("7. Snelkoppelingen onderaan het startscherm", "7. Shortcuts at the bottom of the home screen"), 16f, true))
-        val iconNames = listOf(
-            t("Telefoon-icoon", "Phone icon"),
-            t("Camera-icoon", "Camera icon"),
-            t("App-icoon (grijs)", "App icon (gray)")
-        )
-        for (side in 0..1) {
-            col.addView(hint(if (side == 0) t("Linksonder", "Bottom left") else t("Rechtsonder", "Bottom right")))
-            val sc = Prefs.getShortcutApp(this, side)
-            val scIdx = apps.indexOfFirst { it.pkg == sc }
-            col.addView(spinner(listOf(t("Geen", "None")) + appNames, scIdx + 1) { pos ->
-                Prefs.setShortcutApp(this, side, if (pos == 0) null else apps[pos - 1].pkg)
-            })
-            col.addView(spinner(iconNames, Prefs.getShortcutIcon(this, side)) { pos ->
-                Prefs.setShortcutIcon(this, side, pos)
-            })
+        // 7. Snelkoppeling rechtsonder
+        col.addView(label(t("7. Snelkoppeling rechtsonder", "7. Shortcut at the bottom right"), 16f, true))
+        val scSaved = Prefs.getShortcutApp(this)
+        val scFound = apps.indexOfFirst { it.pkg == scSaved }
+        val scIdx = when {
+            scSaved == null -> 0
+            scSaved == "camera" -> 1
+            scFound >= 0 -> scFound + 2
+            else -> 0
         }
+        col.addView(spinner(
+            listOf(t("Geen", "None"), t("Camera (standaard camera-app)", "Camera (default camera app)")) + appNames,
+            scIdx
+        ) { pos ->
+            Prefs.setShortcutApp(this, when (pos) {
+                0 -> null
+                1 -> "camera"
+                else -> apps[pos - 2].pkg
+            })
+        })
+        col.addView(hint(t("Icoon", "Icon")))
+        col.addView(spinner(
+            listOf(t("Camera-icoon", "Camera icon"), t("App-icoon (grijs)", "App icon (gray)")),
+            Prefs.getShortcutIcon(this)
+        ) { pos -> Prefs.setShortcutIcon(this, pos) })
+
+        // 8. Niet storen en aan-knop
+        col.addView(label(t("8. Niet storen en aan-knop", "8. Do Not Disturb and power button"), 16f, true))
+        col.addView(check(
+            t("Niet storen aanzetten zolang het minimalistische scherm actief is", "Turn on Do Not Disturb while the minimalist screen is active"),
+            Prefs.getDndOn(this)
+        ) {
+            Prefs.setDndOn(this, it)
+            if (!it) Dnd.restore(this)
+            setContentView(buildUi())
+        })
+        col.addView(hint(t("Niveau", "Level")))
+        col.addView(spinner(
+            listOf(t("Alleen prioriteit", "Priority only"), t("Alleen alarmen", "Alarms only"), t("Totale stilte", "Total silence")),
+            Prefs.getDndLevel(this)
+        ) { pos -> Prefs.setDndLevel(this, pos) })
+        col.addView(hint(t(
+            "Heeft toegang tot Niet storen nodig (zie stap 1). Het gaat weer uit zodra je terug bent bij je normale launcher, ook vanzelf als het schema afloopt terwijl je op het minimalistische scherm staat.",
+            "Needs Do Not Disturb access (see step 1). It turns off again when you're back on your normal launcher, also by itself when the schedule ends while you're on the minimalist screen."
+        )))
+        col.addView(check(
+            t("Aan-knop: minimalistisch scherm klaarzetten zodra het scherm aangaat", "Power button: prepare the minimalist screen as soon as the screen turns on"),
+            Prefs.getTrigPower(this)
+        ) {
+            Prefs.setTrigPower(this, it)
+            if (it) startFocusService(this) else stopService(Intent(this, FocusService::class.java))
+            setContentView(buildUi())
+        })
+        col.addView(hint(t(
+            "Werkt via een kleine service met een vaste melding en heeft Weergeven over andere apps nodig (zie stap 1). Alleen als de keuze in stap 3 het minimalistische scherm zou tonen.",
+            "Works through a small service with a persistent notification and needs Display over other apps (see step 1). Only when the choice in step 3 would show the minimalist screen."
+        )))
 
         // 8. Toegestane apps
-        col.addView(label(t("8. Apps op het minimalistische startscherm", "8. Apps on the minimalist home screen"), 16f, true))
+        col.addView(label(t("9. Apps op het minimalistische startscherm", "9. Apps on the minimalist home screen"), 16f, true))
         val allowed = Prefs.getAllowed(this).toMutableSet()
         for (a in apps) {
             val pkg = a.pkg
