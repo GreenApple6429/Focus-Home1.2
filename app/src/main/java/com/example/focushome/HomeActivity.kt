@@ -179,7 +179,6 @@ class HomeActivity : Activity() {
         val items = arrayOf(
             Prefs.tr(this, "Instellingen", "Settings"),
             Prefs.tr(this, "Alle apps", "All apps"),
-            Prefs.tr(this, "Normale launcher", "Normal launcher")
         )
         AlertDialog.Builder(this)
             .setItems(items) { _, which ->
