@@ -16,6 +16,10 @@ import android.os.BatteryManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.Window
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -520,6 +524,7 @@ object UiKit {
 
     private fun ringBox(c: Context, color: Int, inner: List<View>): FrameLayout {
         val box = FrameLayout(c)
+        box.clipChildren = false
         val ring = ClockRingView(c)
         ring.setColor(color)
         box.addView(ring, FrameLayout.LayoutParams(-1, -1))
@@ -549,6 +554,8 @@ object UiKit {
         h.orientation = LinearLayout.VERTICAL
         h.gravity = textGravity(c)
         h.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12))
+        h.clipChildren = false
+        h.clipToPadding = false
         val date = "EEEE d MMMM"
         val white = Color.WHITE
         val k = Prefs.getClockScale(c) / 100f
@@ -713,12 +720,12 @@ object UiKit {
         val content = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(c, 24), dp(c, 24), dp(c, 24), dp(c, 16))
+            clipChildren = false
+            clipToPadding = false
         }
-        content.minimumHeight = dp(c, 420)
         val header = clockHeader(c, rf)
         content.addView(header, clockLayoutParams(c))
         applyClockOffset(c, header)
-        enableDrag(c, header)
         val allowed = Prefs.getAllowed(c)
         var names = AppCache.get(c, true).filter { it.pkg in allowed }.take(3).map { it.label }
         if (names.isEmpty()) names = listOf("WhatsApp", "Spotify", "Camera")
@@ -736,7 +743,110 @@ object UiKit {
             })
         }
         content.addView(list, LinearLayout.LayoutParams(-1, -2))
-        frame.addView(content, FrameLayout.LayoutParams(-1, -2))
+        frame.addView(content, FrameLayout.LayoutParams(-1, -1))
+        return frame
+    }
+
+    // Statusbalk en navigatieknoppen tonen of verbergen (veeg vanaf de rand om ze even te zien)
+    fun applyBars(window: Window, hide: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            val ctrl = window.insetsController ?: return
+            if (hide) {
+                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.hide(WindowInsets.Type.systemBars())
+            } else {
+                ctrl.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (hide) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else {
+                0
+            }
+        }
+    }
+
+    // Volledig-scherm editor: sleep de klok waar je hem wilt hebben
+    fun editor(c: Context, onDone: () -> Unit): View {
+        val rf = Prefs.resolveFont(c)
+        val frame = FrameLayout(c)
+        frame.setBackgroundColor(Color.BLACK)
+        frame.clipChildren = false
+        val bmp = wallpaper(c)
+        if (bmp != null) {
+            frame.addView(ImageView(c).apply {
+                setImageBitmap(bmp)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }, FrameLayout.LayoutParams(-1, -1))
+            val a = Prefs.getDim(c) * 255 / 100
+            frame.addView(View(c).apply { setBackgroundColor(Color.argb(a, 0, 0, 0)) },
+                FrameLayout.LayoutParams(-1, -1))
+        }
+        val content = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(c, 32), dp(c, 72), dp(c, 32), dp(c, 24))
+            clipChildren = false
+            clipToPadding = false
+        }
+        val header = clockHeader(c, rf)
+        content.addView(header, clockLayoutParams(c))
+        applyClockOffset(c, header)
+        enableDrag(c, header)
+        val allowed = Prefs.getAllowed(c)
+        var names = AppCache.get(c, true).filter { it.pkg in allowed }.take(6).map { it.label }
+        if (names.isEmpty()) names = listOf("WhatsApp", "Spotify", "Camera")
+        val list = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(c, 48), 0, 0)
+        }
+        for (n in names) {
+            list.addView(TextView(c).apply {
+                text = n
+                Prefs.style(rf, this)
+                textSize = Prefs.getHomeText(c).toFloat()
+                setTextColor(Color.WHITE)
+                setPadding(0, dp(c, 10), 0, dp(c, 10))
+            })
+        }
+        content.addView(list, LinearLayout.LayoutParams(-1, -2))
+        frame.addView(content, FrameLayout.LayoutParams(-1, -1))
+
+        val bar = LinearLayout(c).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(c, 16), dp(c, 8), dp(c, 16), dp(c, 24))
+            setBackgroundColor(Color.argb(190, 0, 0, 0))
+            translationZ = 16f
+        }
+        bar.addView(TextView(c).apply {
+            text = Prefs.tr(c, "Sleep de klok waar je hem wilt hebben", "Drag the clock where you want it")
+            textSize = 14f
+            setTextColor(Color.LTGRAY)
+            gravity = Gravity.CENTER
+            setPadding(0, 0, 0, dp(c, 8))
+        }, LinearLayout.LayoutParams(-1, -2))
+        val btnRow = LinearLayout(c).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        btnRow.addView(Button(c).apply {
+            text = Prefs.tr(c, "Resetten", "Reset")
+            isAllCaps = false
+            setOnClickListener {
+                Prefs.setClockOffset(c, 0f, 0f)
+                applyClockOffset(c, header)
+            }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        btnRow.addView(Button(c).apply {
+            text = Prefs.tr(c, "Klaar", "Done")
+            isAllCaps = false
+            setOnClickListener { onDone() }
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        bar.addView(btnRow, LinearLayout.LayoutParams(-1, -2))
+        frame.addView(bar, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return frame
     }
 }
