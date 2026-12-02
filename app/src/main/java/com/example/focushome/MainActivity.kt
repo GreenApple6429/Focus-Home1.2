@@ -63,6 +63,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private fun requestBatteryExemption() {
+        try {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName"))
+            )
+        } catch (e: Exception) {
+            openSafely(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(Uri.fromParts("package", packageName, null))
+            )
+        }
+    }
+
     private fun batteryOk(): Boolean =
         (getSystemService(Context.POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
 
@@ -211,7 +224,13 @@ class MainActivity : Activity() {
             col.addView(checkRow(
                 t("Batterij van Focus Home op Onbeperkt", "Focus Home battery set to Unrestricted"),
                 batteryOk(), t("Openen", "Open")
-            ) { openSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) })
+            ) { requestBatteryExemption() })
+            if (!batteryOk()) {
+                col.addView(hint(t(
+                    "Tik op Toestaan in het venster dat opent. Opent het niet, ga dan naar App-info > Accuverbruik van Focus Home en kies Onbeperkt.",
+                    "Tap Allow in the window that opens. If it doesn't open, go to Focus Home's App info > Battery usage and choose Unrestricted."
+                )))
+            }
         }
 
         // 2. Normale launcher
@@ -261,6 +280,28 @@ class MainActivity : Activity() {
             "Schedule: during the times and days in step 4. While charging: as long as it charges. Double Home: one press = normal, two quick presses = minimalist and back again."
         )))
 
+        // 3b. Waarmee wordt het geactiveerd?
+        col.addView(label(t("3b. Waarmee wordt het geactiveerd?", "3b. What activates it?"), 16f, true))
+        col.addView(hint(t(
+            "Stap 3 bepaalt wanneer, deze vinkjes bepalen hoe. Je mag er meerdere aanzetten. Bij Dubbel op de Home-knop gelden ze niet.",
+            "Step 3 decides when, these boxes decide how. You can turn on several. They don't apply to Double-press Home."
+        )))
+        col.addView(check(t("Home-knop", "Home button"), Prefs.getTrigHome(this)) {
+            Prefs.setTrigHome(this, it)
+        })
+        col.addView(check(
+            t("Aan-knop: zodra het scherm aangaat", "Power button: as soon as the screen turns on"),
+            Prefs.getTrigPower(this)
+        ) {
+            Prefs.setTrigPower(this, it)
+            if (it) startFocusService(this) else stopService(Intent(this, FocusService::class.java))
+            setContentView(buildUi())
+        })
+        col.addView(hint(t(
+            "De aan-knop werkt via een kleine service met een vaste melding en heeft Weergeven over andere apps nodig (zie stap 1).",
+            "The power button works through a small service with a persistent notification and needs Display over other apps (see step 1)."
+        )))
+
         // 4. Tijden
         col.addView(label(t("4. Tijden en dagen (voor de schema-trigger)", "4. Times and days (for the schedule trigger)"), 16f, true))
         col.addView(hint(t(
@@ -278,11 +319,19 @@ class MainActivity : Activity() {
 
         // 5. Uiterlijk
         col.addView(label(t("5. Uiterlijk van het ingebouwde scherm", "5. Look of the built-in screen"), 16f, true))
-        col.addView(hint(t("Voorbeeld (verandert direct mee)", "Preview (updates instantly)")))
+        col.addView(hint(t("Voorbeeld (verandert direct mee). Sleep de klok om hem te verplaatsen.", "Preview (updates instantly). Drag the clock to move it.")))
         val holder = FrameLayout(this)
         previewHolder = holder
         holder.addView(UiKit.preview(this))
         col.addView(holder, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Button(this).apply {
+            text = t("Klokpositie resetten", "Reset clock position")
+            isAllCaps = false
+            setOnClickListener {
+                Prefs.setClockOffset(this@MainActivity, 0f, 0f)
+                refreshPreview()
+            }
+        })
 
         col.addView(hint(t("Klokstijl", "Clock style")))
         val clockNames = Prefs.clockNames(this)
@@ -416,6 +465,15 @@ class MainActivity : Activity() {
             })
         }
 
+        col.addView(check(
+            t("Statusbalk en navigatieknoppen verbergen op het minimalistische scherm", "Hide the status bar and navigation buttons on the minimalist screen"),
+            Prefs.getHideBars(this)
+        ) { Prefs.setHideBars(this, it) })
+        col.addView(hint(t(
+            "Veeg vanaf de rand van het scherm om ze even terug te halen.",
+            "Swipe from the edge of the screen to bring them back briefly."
+        )))
+
         // 6. Gebaren en zoeken
         col.addView(label(t("6. Gebaren en zoeken", "6. Gestures and search"), 16f, true))
         col.addView(check(t("Veeg naar links opent de lijst met alle apps", "Swipe left opens the list of all apps"), Prefs.getAllowAll(this)) {
@@ -470,9 +528,12 @@ class MainActivity : Activity() {
             listOf(t("Camera-icoon", "Camera icon"), t("App-icoon (grijs)", "App icon (gray)")),
             Prefs.getShortcutIcon(this)
         ) { pos -> Prefs.setShortcutIcon(this, pos) })
+        col.addView(seek(t("Grootte van het icoon", "Icon size"), " dp", 32, 128, Prefs.getShortcutSize(this)) {
+            Prefs.setShortcutSize(this, it)
+        })
 
         // 8. Niet storen en aan-knop
-        col.addView(label(t("8. Niet storen en aan-knop", "8. Do Not Disturb and power button"), 16f, true))
+        col.addView(label(t("8. Niet storen", "8. Do Not Disturb"), 16f, true))
         col.addView(check(
             t("Niet storen aanzetten zolang het minimalistische scherm actief is", "Turn on Do Not Disturb while the minimalist screen is active"),
             Prefs.getDndOn(this)
@@ -486,21 +547,23 @@ class MainActivity : Activity() {
             listOf(t("Alleen prioriteit", "Priority only"), t("Alleen alarmen", "Alarms only"), t("Totale stilte", "Total silence")),
             Prefs.getDndLevel(this)
         ) { pos -> Prefs.setDndLevel(this, pos) })
+        col.addView(hint(t("Bellen tijdens Niet storen (alleen bij Alleen prioriteit)", "Calls during Do Not Disturb (only with Priority only)")))
+        col.addView(spinner(
+            listOf(
+                t("Iedereen mag bellen", "Anyone can call"),
+                t("Alleen contacten", "Contacts only"),
+                t("Alleen favoriete contacten", "Starred contacts only"),
+                t("Niet aanpassen (mijn eigen Niet-storen-instellingen)", "Don't change (my own Do Not Disturb settings)")
+            ),
+            Prefs.getDndCalls(this)
+        ) { pos -> Prefs.setDndCalls(this, pos) })
+        col.addView(hint(t(
+            "Bij Alleen alarmen en Totale stilte blokkeert Android altijd ook gesprekken. Een tweede oproep binnen 15 minuten gaat altijd door.",
+            "With Alarms only and Total silence Android always blocks calls too. A second call within 15 minutes always goes through."
+        )))
         col.addView(hint(t(
             "Heeft toegang tot Niet storen nodig (zie stap 1). Het gaat weer uit zodra je terug bent bij je normale launcher, ook vanzelf als het schema afloopt terwijl je op het minimalistische scherm staat.",
             "Needs Do Not Disturb access (see step 1). It turns off again when you're back on your normal launcher, also by itself when the schedule ends while you're on the minimalist screen."
-        )))
-        col.addView(check(
-            t("Aan-knop: minimalistisch scherm klaarzetten zodra het scherm aangaat", "Power button: prepare the minimalist screen as soon as the screen turns on"),
-            Prefs.getTrigPower(this)
-        ) {
-            Prefs.setTrigPower(this, it)
-            if (it) startFocusService(this) else stopService(Intent(this, FocusService::class.java))
-            setContentView(buildUi())
-        })
-        col.addView(hint(t(
-            "Werkt via een kleine service met een vaste melding en heeft Weergeven over andere apps nodig (zie stap 1). Alleen als de keuze in stap 3 het minimalistische scherm zou tonen.",
-            "Works through a small service with a persistent notification and needs Display over other apps (see step 1). Only when the choice in step 3 would show the minimalist screen."
         )))
 
         // 8. Toegestane apps
