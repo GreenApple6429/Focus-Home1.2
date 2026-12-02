@@ -68,6 +68,7 @@ class HomeActivity : Activity() {
 
     private var prebuilt: Pair<View, EditText>? = null
     private var needsRefresh = false
+    private var menuView: View? = null
     private val prebuildRunnable = Runnable { prebuild() }
 
     override fun attachBaseContext(newBase: Context) {
@@ -158,6 +159,10 @@ class HomeActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (menuView != null) {
+            dismissMenu()
+            return
+        }
         if (inDrawer) showMinimal()
     }
 
@@ -207,21 +212,41 @@ class HomeActivity : Activity() {
         }
     }
 
-    // Altijd bereikbaar, ook als de app-lijst bij het vegen is uitgezet
+    // Menu bij lang indrukken van de klok: altijd bereikbaar, ook als de app-lijst bij het vegen is uitgezet.
+    // Zelfde stijl als de rest: zwart, jouw lettertype, alleen tekst.
     private fun showEscapeMenu() {
-        val items = arrayOf(
-            Prefs.tr(this, "Instellingen", "Settings"),
-            Prefs.tr(this, "Alle apps", "All apps"),
-        )
-        AlertDialog.Builder(this)
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> openSettings()
-                    1 -> openDrawerNow()
-                    else -> goReal()
-                }
-            }
-            .show()
+        if (menuView != null) return
+        val rf = Prefs.resolveFont(this)
+        val overlay = FrameLayout(this)
+        overlay.setBackgroundColor(Color.argb(235, 0, 0, 0))
+        overlay.setOnClickListener { dismissMenu() }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        fun item(text: String, action: () -> Unit) {
+            val tv = TextView(this)
+            tv.text = text
+            Prefs.style(rf, tv)
+            tv.textSize = 28f
+            tv.setTextColor(Color.WHITE)
+            tv.setPadding(dp(32), dp(16), dp(32), dp(16))
+            tappable(tv, {
+                dismissMenu()
+                action()
+            })
+            col.addView(tv, LinearLayout.LayoutParams(-2, -2))
+        }
+        item(Prefs.tr(this, "Instellingen", "Settings")) { openSettings() }
+        item(Prefs.tr(this, "Alle apps", "All apps")) { openDrawerNow() }
+        overlay.addView(col, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+        container.addView(overlay, lp())
+        menuView = overlay
+    }
+
+    private fun dismissMenu() {
+        menuView?.let { container.removeView(it) }
+        menuView = null
     }
 
     private fun openDrawerNow() {
@@ -376,6 +401,7 @@ class HomeActivity : Activity() {
     }
 
     private fun showMinimal(animate: Boolean = true) {
+        dismissMenu()
         Dnd.turnOn(this)
         hideKeyboard()
         val wasDrawer = inDrawer
@@ -407,7 +433,7 @@ class HomeActivity : Activity() {
     // ---------- Slepen met de vinger ----------
 
     private fun canStartDrag(dx: Float): Boolean {
-        if (animating) return false
+        if (animating || menuView != null) return false
         return if (!inDrawer) {
             (dx < 0 && Prefs.getAllowAll(this)) || (dx > 0 && Prefs.getSwipeRightApp(this) != null)
         } else {
@@ -691,7 +717,10 @@ class HomeActivity : Activity() {
     }
 
     private fun frame(content: View): FrameLayout {
-        val f = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        val f = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            clipChildren = false
+        }
         val bmp = UiKit.wallpaper(this)
         if (bmp != null) {
             f.addView(ImageView(this).apply {
@@ -749,6 +778,8 @@ class HomeActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(32), dp(72), dp(32), dp(24))
+            clipChildren = false
+            clipToPadding = false
         }
 
         val header = UiKit.clockHeader(this, rf)
