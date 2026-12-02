@@ -33,6 +33,8 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
@@ -93,9 +95,38 @@ class HomeActivity : Activity() {
             needsRefresh = false
             if (current != null && !inDrawer) showMinimal(false)
         }
+        applyBars()
         checkEnd()
         container.removeCallbacks(tickRunnable)
         container.postDelayed(tickRunnable, 20000)
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyBars()
+    }
+
+    // Statusbalk en navigatieknoppen verbergen op het minimalistische scherm (veeg vanaf de rand om ze even te zien)
+    private fun applyBars() {
+        val hide = Prefs.getHideBars(this)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val ctrl = window.insetsController ?: return
+            if (hide) {
+                ctrl.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                ctrl.hide(WindowInsets.Type.systemBars())
+            } else {
+                ctrl.show(WindowInsets.Type.systemBars())
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (hide) {
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else {
+                0
+            }
+        }
     }
 
     override fun onPause() {
@@ -134,9 +165,11 @@ class HomeActivity : Activity() {
 
     private fun route() {
         abortDrag()
+        val pending = System.currentTimeMillis() - Prefs.getPendingAt(this) < 4000L
+        if (pending) Prefs.setPendingAt(this, 0L)
         if (Prefs.getMode(this) == Prefs.MODE_DOUBLE_HOME) {
             routeDouble()
-        } else if (Prefs.isMinimalNow(this)) {
+        } else if (Prefs.isMinimalNow(this) && (Prefs.getTrigHome(this) || pending)) {
             goMinimal()
         } else {
             goReal()
@@ -700,7 +733,8 @@ class HomeActivity : Activity() {
             GlyphView(this)
         } else {
             ImageView(this).apply {
-                setPadding(dp(14), dp(14), dp(14), dp(14))
+                val pad = (dp(Prefs.getShortcutSize(this@HomeActivity)) * 0.22f).toInt()
+                setPadding(pad, pad, pad, pad)
                 setImageDrawable(packageManager.getApplicationIcon(pkg))
                 setColorFilter(ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) }))
             }
@@ -726,7 +760,8 @@ class HomeActivity : Activity() {
         if (status.isNotEmpty()) {
             header.addView(UiKit.statusView(this, rf, status), LinearLayout.LayoutParams(-2, -2))
         }
-        content.addView(header, LinearLayout.LayoutParams(-1, -2))
+        content.addView(header, UiKit.clockLayoutParams(this))
+        UiKit.applyClockOffset(this, header)
 
         val list = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -763,7 +798,8 @@ class HomeActivity : Activity() {
                 setPadding(0, dp(8), 0, 0)
             }
             row.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-            row.addView(shortcut, LinearLayout.LayoutParams(dp(64), dp(64)))
+            val sz = dp(Prefs.getShortcutSize(this))
+            row.addView(shortcut, LinearLayout.LayoutParams(sz, sz))
             content.addView(row, LinearLayout.LayoutParams(-1, -2))
         }
 
@@ -1061,9 +1097,12 @@ class FocusService : Service() {
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             if (i.action != Intent.ACTION_SCREEN_ON) return
-            if (!Prefs.getTrigPower(c)) return
             if (Prefs.getMode(c) == Prefs.MODE_DOUBLE_HOME) return
+            // Schema voorbij? Dan gaat Niet storen weer uit
+            if (!Prefs.isMinimalNow(c)) Dnd.restore(c)
+            if (!Prefs.getTrigPower(c)) return
             if (!Prefs.isMinimalNow(c)) return
+            Prefs.setPendingAt(c, System.currentTimeMillis())
             try {
                 c.startActivity(Intent(c, HomeActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             } catch (e: Exception) {
