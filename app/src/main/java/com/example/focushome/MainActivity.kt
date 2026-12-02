@@ -35,6 +35,34 @@ import java.util.Calendar
 class MainActivity : Activity() {
 
     private var previewHolder: FrameLayout? = null
+    private var mainScroll: ScrollView? = null
+    private var editing = false
+
+    // Bouwt het scherm opnieuw op maar houdt je plek in de lijst vast, zodat het niet omhoog of omlaag springt
+    private fun rebuildUi() {
+        val y = mainScroll?.scrollY ?: 0
+        setContentView(buildUi())
+        mainScroll?.post { mainScroll?.scrollTo(0, y) }
+    }
+
+    private fun openClockEditor() {
+        editing = true
+        actionBar?.hide()
+        UiKit.applyBars(window, Prefs.getHideBars(this))
+        setContentView(UiKit.editor(this) { closeClockEditor() })
+    }
+
+    private fun closeClockEditor() {
+        editing = false
+        actionBar?.show()
+        UiKit.applyBars(window, false)
+        rebuildUi()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (editing) closeClockEditor() else super.onBackPressed()
+    }
 
     override fun attachBaseContext(newBase: Context) {
         super.attachBaseContext(Prefs.localized(newBase))
@@ -47,12 +75,13 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        if (editing) return
         // Eerste keer: meteen naar de keuze van het standaard startscherm
         if (Prefs.getSetupStage(this) == 0) {
             Prefs.setSetupStage(this, 1)
             openSafely(Intent(Settings.ACTION_HOME_SETTINGS))
         }
-        setContentView(buildUi())
+        rebuildUi()
     }
 
     private fun openSafely(i: Intent) {
@@ -182,8 +211,8 @@ class MainActivity : Activity() {
 
     private fun refreshPreview() {
         val h = previewHolder ?: return
-        h.removeAllViews()
-        h.addView(UiKit.preview(this))
+        h.addView(UiKit.preview(this), FrameLayout.LayoutParams(-1, UiKit.dp(this, 460)))
+        if (h.childCount > 1) h.removeViewAt(0)
     }
 
     private fun buildUi(): View {
@@ -295,7 +324,7 @@ class MainActivity : Activity() {
         ) {
             Prefs.setTrigPower(this, it)
             if (it) startFocusService(this) else stopService(Intent(this, FocusService::class.java))
-            setContentView(buildUi())
+            rebuildUi()
         })
         col.addView(hint(t(
             "De aan-knop werkt via een kleine service met een vaste melding en heeft Weergeven over andere apps nodig (zie stap 1).",
@@ -319,11 +348,16 @@ class MainActivity : Activity() {
 
         // 5. Uiterlijk
         col.addView(label(t("5. Uiterlijk van het ingebouwde scherm", "5. Look of the built-in screen"), 16f, true))
-        col.addView(hint(t("Voorbeeld (verandert direct mee). Sleep de klok om hem te verplaatsen.", "Preview (updates instantly). Drag the clock to move it.")))
+        col.addView(hint(t("Voorbeeld (verandert direct mee)", "Preview (updates instantly)")))
         val holder = FrameLayout(this)
         previewHolder = holder
-        holder.addView(UiKit.preview(this))
+        holder.addView(UiKit.preview(this), FrameLayout.LayoutParams(-1, UiKit.dp(this, 460)))
         col.addView(holder, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Button(this).apply {
+            text = t("Klok verplaatsen (volledig scherm)", "Move the clock (full screen)")
+            isAllCaps = false
+            setOnClickListener { openClockEditor() }
+        })
         col.addView(Button(this).apply {
             text = t("Klokpositie resetten", "Reset clock position")
             isAllCaps = false
@@ -344,7 +378,7 @@ class MainActivity : Activity() {
             val old = Prefs.getClock(this)
             Prefs.setClock(this, id)
             if ((old == Prefs.CLOCK_CUSTOM) != (id == Prefs.CLOCK_CUSTOM)) {
-                setContentView(buildUi())
+                rebuildUi()
             } else {
                 refreshPreview()
             }
@@ -431,7 +465,7 @@ class MainActivity : Activity() {
                     if (Prefs.getFontName(this@MainActivity) == Prefs.CUSTOM_FONT_NAME) {
                         Prefs.setFontName(this@MainActivity, fonts[0].name)
                     }
-                    setContentView(buildUi())
+                    rebuildUi()
                 }
             })
         }
@@ -456,7 +490,7 @@ class MainActivity : Activity() {
                 isAllCaps = false
                 setOnClickListener {
                     wallpaperFile().delete()
-                    setContentView(buildUi())
+                    rebuildUi()
                 }
             })
             col.addView(seek(t("Donkerder maken", "Dim"), "%", 0, 90, Prefs.getDim(this)) {
@@ -540,7 +574,7 @@ class MainActivity : Activity() {
         ) {
             Prefs.setDndOn(this, it)
             if (!it) Dnd.restore(this)
-            setContentView(buildUi())
+            rebuildUi()
         })
         col.addView(hint(t("Niveau", "Level")))
         col.addView(spinner(
@@ -578,7 +612,10 @@ class MainActivity : Activity() {
             })
         }
 
-        return ScrollView(this).apply { addView(col) }
+        val sv = ScrollView(this)
+        sv.addView(col)
+        mainScroll = sv
+        return sv
     }
 
     private fun dayRow(key: String): View {
@@ -631,7 +668,7 @@ class MainActivity : Activity() {
             setOnClickListener {
                 TimePickerDialog(this@MainActivity, { _, h, m ->
                     Prefs.setTime(this@MainActivity, key, h * 60 + m)
-                    setContentView(buildUi())
+                    rebuildUi()
                 }, tm / 60, tm % 60, true).show()
             }
         }
