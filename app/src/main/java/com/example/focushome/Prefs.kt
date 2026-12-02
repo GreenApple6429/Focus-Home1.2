@@ -11,8 +11,10 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
+import android.os.Build
 import android.os.BatteryManager
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -350,6 +352,30 @@ object Prefs {
     fun getShortcutIcon(c: Context): Int = sp(c).getInt("scIcon", 0)
     fun setShortcutIcon(c: Context, v: Int) = sp(c).edit().putInt("scIcon", v).apply()
 
+    fun getShortcutSize(c: Context): Int = sp(c).getInt("scSize", 64)
+    fun setShortcutSize(c: Context, v: Int) = sp(c).edit().putInt("scSize", v).apply()
+
+    // Positie van de klok: verschuiving in dp ten opzichte van de standaardplek
+    fun getClockDx(c: Context): Float = sp(c).getFloat("clockDx", 0f)
+    fun getClockDy(c: Context): Float = sp(c).getFloat("clockDy", 0f)
+    fun setClockOffset(c: Context, dx: Float, dy: Float) =
+        sp(c).edit().putFloat("clockDx", dx).putFloat("clockDy", dy).apply()
+
+    // Waarmee wordt het minimalistische scherm geactiveerd?
+    fun getTrigHome(c: Context): Boolean = sp(c).getBoolean("trigHome", true)
+    fun setTrigHome(c: Context, v: Boolean) = sp(c).edit().putBoolean("trigHome", v).apply()
+    fun getPendingAt(c: Context): Long = sp(c).getLong("pendingAt", 0L)
+    fun setPendingAt(c: Context, v: Long) = sp(c).edit().putLong("pendingAt", v).apply()
+
+    fun getHideBars(c: Context): Boolean = sp(c).getBoolean("hideBars", false)
+    fun setHideBars(c: Context, v: Boolean) = sp(c).edit().putBoolean("hideBars", v).apply()
+
+    // Bellen tijdens Niet storen: 0 iedereen, 1 contacten, 2 favorieten, 3 niet aanpassen
+    fun getDndCalls(c: Context): Int = sp(c).getInt("dndCalls", 0)
+    fun setDndCalls(c: Context, v: Int) = sp(c).edit().putInt("dndCalls", v).apply()
+    fun getDndPolicy(c: Context): String = sp(c).getString("dndPolicy", "") ?: ""
+    fun setDndPolicy(c: Context, v: String) = sp(c).edit().putString("dndPolicy", v).apply()
+
     // Niet storen
     fun getDndOn(c: Context): Boolean = sp(c).getBoolean("dndOn", false)
     fun setDndOn(c: Context, v: Boolean) = sp(c).edit().putBoolean("dndOn", v).apply()
@@ -522,6 +548,7 @@ object UiKit {
         val h = LinearLayout(c)
         h.orientation = LinearLayout.VERTICAL
         h.gravity = textGravity(c)
+        h.setPadding(dp(c, 12), dp(c, 12), dp(c, 12), dp(c, 12))
         val date = "EEEE d MMMM"
         val white = Color.WHITE
         val k = Prefs.getClockScale(c) / 100f
@@ -600,6 +627,66 @@ object UiKit {
         return h
     }
 
+    // De klokgroep is net zo breed als de klok zelf; de negatieve marge compenseert de padding,
+    // zodat de klok op dezelfde plek staat en toch een ruim aanraakvlak heeft.
+    fun clockLayoutParams(c: Context): LinearLayout.LayoutParams {
+        val lp = LinearLayout.LayoutParams(-2, -2)
+        lp.gravity = textGravity(c)
+        val m = -dp(c, 12)
+        lp.setMargins(m, m, m, m)
+        return lp
+    }
+
+    fun clampInParent(v: View) {
+        val p = v.parent as? View ?: return
+        val minX = -v.left.toFloat()
+        val maxX = Math.max(minX, (p.width - v.right).toFloat())
+        val minY = -v.top.toFloat()
+        val maxY = Math.max(minY, (p.height - v.bottom).toFloat())
+        v.translationX = v.translationX.coerceIn(minX, maxX)
+        v.translationY = v.translationY.coerceIn(minY, maxY)
+    }
+
+    fun applyClockOffset(c: Context, v: View) {
+        val d = c.resources.displayMetrics.density
+        v.translationX = Prefs.getClockDx(c) * d
+        v.translationY = Prefs.getClockDy(c) * d
+        v.translationZ = 8f
+        v.post { clampInParent(v) }
+    }
+
+    private fun enableDrag(c: Context, v: View) {
+        var sx = 0f
+        var sy = 0f
+        var bx = 0f
+        var by = 0f
+        v.setOnTouchListener { view, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    sx = ev.rawX
+                    sy = ev.rawY
+                    bx = view.translationX
+                    by = view.translationY
+                    view.parent?.requestDisallowInterceptTouchEvent(true)
+                    true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    view.translationX = bx + (ev.rawX - sx)
+                    view.translationY = by + (ev.rawY - sy)
+                    clampInParent(view)
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    view.parent?.requestDisallowInterceptTouchEvent(false)
+                    val d = c.resources.displayMetrics.density
+                    Prefs.setClockOffset(c, view.translationX / d, view.translationY / d)
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
     fun statusView(c: Context, rf: Prefs.ResolvedFont, text: String) = TextView(c).apply {
         this.text = text
         Prefs.style(rf, this)
@@ -627,7 +714,11 @@ object UiKit {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(c, 24), dp(c, 24), dp(c, 24), dp(c, 16))
         }
-        content.addView(clockHeader(c, rf), LinearLayout.LayoutParams(-1, -2))
+        content.minimumHeight = dp(c, 420)
+        val header = clockHeader(c, rf)
+        content.addView(header, clockLayoutParams(c))
+        applyClockOffset(c, header)
+        enableDrag(c, header)
         val allowed = Prefs.getAllowed(c)
         var names = AppCache.get(c, true).filter { it.pkg in allowed }.take(3).map { it.label }
         if (names.isEmpty()) names = listOf("WhatsApp", "Spotify", "Camera")
@@ -663,22 +754,65 @@ object Dnd {
         else -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
     }
 
+    private fun buildPolicy(
+        cats: Int, callSenders: Int, msgSenders: Int, visual: Int, conv: Int
+    ): NotificationManager.Policy =
+        if (Build.VERSION.SDK_INT >= 30) {
+            NotificationManager.Policy(cats, callSenders, msgSenders, visual, conv)
+        } else {
+            NotificationManager.Policy(cats, callSenders, msgSenders, visual)
+        }
+
+    private fun encode(o: NotificationManager.Policy): String {
+        val conv = if (Build.VERSION.SDK_INT >= 30) o.priorityConversationSenders else 0
+        return "${o.priorityCategories},${o.priorityCallSenders},${o.priorityMessageSenders},${o.suppressedVisualEffects},$conv"
+    }
+
+    private fun decode(s: String): NotificationManager.Policy? {
+        val v = s.split(",").mapNotNull { it.toIntOrNull() }
+        if (v.size < 5) return null
+        return buildPolicy(v[0], v[1], v[2], v[3], v[4])
+    }
+
     fun turnOn(c: Context) {
         if (!Prefs.getDndOn(c) || Prefs.getDndActive(c) || !granted(c)) return
         val n = nm(c)
         val target = levelFilter(Prefs.getDndLevel(c))
         Prefs.setDndPrev(c, n.currentInterruptionFilter)
         Prefs.setDndSet(c, target)
+        val calls = Prefs.getDndCalls(c)
+        // Bellen kan alleen bij "Alleen prioriteit"; alarmen en totale stilte blokkeren gesprekken altijd
+        if (target == NotificationManager.INTERRUPTION_FILTER_PRIORITY && calls != 3) {
+            val old = n.notificationPolicy
+            Prefs.setDndPolicy(c, encode(old))
+            val senders = when (calls) {
+                1 -> NotificationManager.Policy.PRIORITY_SENDERS_CONTACTS
+                2 -> NotificationManager.Policy.PRIORITY_SENDERS_STARRED
+                else -> NotificationManager.Policy.PRIORITY_SENDERS_ANY
+            }
+            val cats = old.priorityCategories or
+                NotificationManager.Policy.PRIORITY_CATEGORY_CALLS or
+                NotificationManager.Policy.PRIORITY_CATEGORY_REPEAT_CALLERS
+            val conv = if (Build.VERSION.SDK_INT >= 30) old.priorityConversationSenders else 0
+            n.notificationPolicy = buildPolicy(cats, senders, old.priorityMessageSenders, old.suppressedVisualEffects, conv)
+        } else {
+            Prefs.setDndPolicy(c, "")
+        }
         n.setInterruptionFilter(target)
         Prefs.setDndActive(c, true)
     }
 
-    // Zet alleen terug als jij het in de tussentijd niet zelf hebt veranderd
+    // Zet jouw eigen regels terug; de stand van Niet storen alleen als jij die niet zelf hebt veranderd
     fun restore(c: Context) {
         if (!Prefs.getDndActive(c)) return
         Prefs.setDndActive(c, false)
         if (!granted(c)) return
         val n = nm(c)
+        val saved = Prefs.getDndPolicy(c)
+        if (saved.isNotEmpty()) {
+            decode(saved)?.let { n.notificationPolicy = it }
+            Prefs.setDndPolicy(c, "")
+        }
         if (n.currentInterruptionFilter == Prefs.getDndSet(c)) {
             val prev = Prefs.getDndPrev(c)
             n.setInterruptionFilter(if (prev <= 0) NotificationManager.INTERRUPTION_FILTER_ALL else prev)
