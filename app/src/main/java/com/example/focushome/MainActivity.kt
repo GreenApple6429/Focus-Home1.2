@@ -12,6 +12,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -448,23 +449,20 @@ class MainActivity : Activity() {
             refreshPreview()
         })
         col.addView(hint(t(
-            "Eigen lettertype: kies een .ttf of .otf bestand van je telefoon",
-            "Own font: choose a .ttf or .otf file from your phone"
+            "Eigen lettertypes: kies .ttf of .otf bestanden van je telefoon (bijvoorbeeld van fontshare.com). Je kunt er meer dan één toevoegen; ze staan met een ster in de lijst.",
+            "Own fonts: choose .ttf or .otf files from your phone (for example from fontshare.com). You can add more than one; they show up with a star in the list."
         )))
         col.addView(Button(this).apply {
-            text = t("Eigen lettertype kiezen", "Choose own font")
+            text = t("Eigen lettertype toevoegen", "Add own font")
             isAllCaps = false
             setOnClickListener { pickFont() }
         })
-        if (Prefs.customFontFile(this).exists()) {
+        if (Prefs.isUserFont(this, Prefs.getFontName(this))) {
             col.addView(Button(this).apply {
-                text = t("Eigen lettertype verwijderen", "Remove own font")
+                text = t("Dit eigen lettertype verwijderen", "Remove this own font")
                 isAllCaps = false
                 setOnClickListener {
-                    Prefs.customFontFile(this@MainActivity).delete()
-                    if (Prefs.getFontName(this@MainActivity) == Prefs.CUSTOM_FONT_NAME) {
-                        Prefs.setFontName(this@MainActivity, fonts[0].name)
-                    }
+                    Prefs.deleteUserFont(this@MainActivity, Prefs.getFontName(this@MainActivity))
                     rebuildUi()
                 }
             })
@@ -506,6 +504,10 @@ class MainActivity : Activity() {
         col.addView(hint(t(
             "Veeg vanaf de rand van het scherm om ze even terug te halen.",
             "Swipe from the edge of the screen to bring them back briefly."
+        )))
+        col.addView(hint(t(
+            "De OnePlus-zijbalk (het streepje aan de rand) is een systeemfunctie die Focus Home niet kan verbergen. Zet hem uit via Instellingen > Toegankelijkheid en gemak > Slimme zijbalk, of zoek in Instellingen op 'zijbalk'.",
+            "The OnePlus sidebar (the little handle at the edge) is a system feature Focus Home can't hide. Turn it off in Settings > Accessibility & convenience > Smart sidebar, or search Settings for 'sidebar'."
         )))
 
         // 6. Gebaren en zoeken
@@ -680,17 +682,32 @@ class MainActivity : Activity() {
         startActivityForResult(Intent.createChooser(i, t("Kies een lettertypebestand", "Choose a font file")), 2)
     }
 
-    private fun saveFont(uri: Uri): Boolean {
-        val file = Prefs.customFontFile(this)
+    private fun displayNameOf(uri: Uri): String? {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
+                if (cur.moveToFirst()) cur.getString(0) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    // Bewaart het lettertype onder zijn eigen naam en geeft de naam in de lijst terug (of null bij een fout)
+    private fun saveFont(uri: Uri): String? {
+        val raw = displayNameOf(uri) ?: "font"
+        val base = raw.substringBeforeLast('.').replace(Regex("[^A-Za-z0-9 _-]"), " ").trim().ifEmpty { "font" }
+        val dir = Prefs.userFontDir(this)
+        dir.mkdirs()
+        val file = File(dir, "$base.ttf")
         return try {
             contentResolver.openInputStream(uri)?.use { input ->
                 file.outputStream().use { out -> input.copyTo(out) }
-            } ?: return false
+            } ?: return null
             android.graphics.Typeface.createFromFile(file)
-            true
+            "★ $base"
         } catch (e: Exception) {
             file.delete()
-            false
+            null
         }
     }
 
@@ -706,8 +723,9 @@ class MainActivity : Activity() {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == 2 && resultCode == RESULT_OK) {
             val uri = data?.data
-            val ok = uri != null && saveFont(uri)
-            if (ok) Prefs.setFontName(this, Prefs.CUSTOM_FONT_NAME)
+            val saved = if (uri != null) saveFont(uri) else null
+            val ok = saved != null
+            if (saved != null) Prefs.setFontName(this, saved)
             Toast.makeText(
                 this,
                 if (ok) t("Lettertype ingesteld", "Font set") else t("Dit bestand is geen geldig lettertype", "This file is not a valid font"),
