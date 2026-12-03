@@ -180,16 +180,64 @@ object Prefs {
         return list
     }
 
+    fun userFontDir(c: Context) = File(c.filesDir, "userfonts")
+
+    private val userCache = HashMap<String, Pair<Long, Typeface?>>()
+
+    private fun userFontList(c: Context): List<FontStyle> {
+        val files = userFontDir(c).listFiles() ?: return emptyList()
+        return files.filter { it.isFile }
+            .sortedBy { it.name.lowercase() }
+            .map {
+                FontStyle("★ " + it.name.substringBeforeLast('.'), "user:" + it.name, Typeface.NORMAL, false, 0f)
+            }
+    }
+
+    private fun userTypeface(file: File): Typeface? {
+        val hit = userCache[file.path]
+        if (hit != null && hit.first == file.lastModified()) return hit.second
+        val tf = try {
+            Typeface.createFromFile(file)
+        } catch (e: Exception) {
+            null
+        }
+        userCache[file.path] = Pair(file.lastModified(), tf)
+        return tf
+    }
+
+    fun isUserFont(c: Context, name: String): Boolean =
+        userFontList(c).any { it.name == name }
+
+    fun deleteUserFont(c: Context, name: String): Boolean {
+        val f = userFontList(c).firstOrNull { it.name == name } ?: return false
+        val ok = File(userFontDir(c), f.family.removePrefix("user:")).delete()
+        if (getFontName(c) == name) setFontName(c, builtinFonts[0].name)
+        return ok
+    }
+
     fun allFonts(c: Context): List<FontStyle> =
-        builtinFonts + assetFontList(c) +
-            FontStyle(CUSTOM_FONT_NAME, "", Typeface.NORMAL, false, 0f)
+        builtinFonts + assetFontList(c) + userFontList(c)
 
     fun customFontFile(c: Context) = File(c.filesDir, "customfont.ttf")
+
+    private fun weightFor(path: String): Int {
+        val n = path.substringAfterLast('/').substringBeforeLast('.')
+        return when {
+            n.endsWith(" Black", true) -> 900
+            n.endsWith(" ExtraBold", true) -> 800
+            n.endsWith(" Bold", true) -> 700
+            n.endsWith(" SemiBold", true) -> 600
+            n.endsWith(" Medium", true) -> 500
+            n.endsWith(" Light", true) -> 300
+            n.endsWith(" Thin", true) -> 200
+            else -> 400
+        }
+    }
 
     private fun assetTypeface(c: Context, path: String): Typeface? {
         if (assetCache.containsKey(path)) return assetCache[path]
         var tf: Typeface? = try {
-            Typeface.Builder(c.assets, path).setFontVariationSettings("'wght' 400").build()
+            Typeface.Builder(c.assets, path).setFontVariationSettings("'wght' " + weightFor(path)).build()
         } catch (e: Exception) {
             null
         }
@@ -205,6 +253,10 @@ object Prefs {
     }
 
     private fun typefaceFor(c: Context, f: FontStyle): Typeface {
+        if (f.family.startsWith("user:")) {
+            return userTypeface(File(userFontDir(c), f.family.removePrefix("user:")))
+                ?: Typeface.create("sans-serif", Typeface.NORMAL)
+        }
         if (f.family.startsWith("asset:")) {
             return assetTypeface(c, f.family.removePrefix("asset:"))
                 ?: Typeface.create("sans-serif", Typeface.NORMAL)
