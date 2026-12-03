@@ -820,6 +820,7 @@ class HomeActivity : Activity() {
         content.addView(ScrollView(this).apply {
             addView(list)
             isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }, LinearLayout.LayoutParams(-1, 0, 1f))
 
         val shortcut = shortcutView()
@@ -854,6 +855,7 @@ class HomeActivity : Activity() {
         val scroll = ScrollView(this).apply {
             addView(list)
             isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
         }
         val index = AlphaIndexView(this)
         val firstRows = HashMap<String, View>()
